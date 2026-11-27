@@ -8,4 +8,4 @@ command = "node build.mjs"
 [[d1_databases]]
 binding = "DB"
 database_name = "control-flota"
-database_id = "REEMPLAZAR_CON_EL_ID_DE_D1"
+database_id = "4295fbc8-53d1-45ec-9ade-05a31e34a299"
