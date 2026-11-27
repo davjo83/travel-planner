@@ -1,5 +1,5 @@
 // Service worker: permite usar la app sin internet una vez instalada.
-const CACHE = 'control-flota-v2';
+const CACHE = 'control-flota-v3';
 const ARCHIVOS = [
   './',
   './index.html',
@@ -28,7 +28,8 @@ self.addEventListener('activate', (e) => {
 
 // Red primero (para recibir actualizaciones), caché si no hay conexión.
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
   e.respondWith(
     fetch(e.request)
       .then((r) => {

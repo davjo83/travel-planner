@@ -1,0 +1,13 @@
+{
+  "name": "control-flota",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "db:create": "wrangler d1 create control-flota",
+    "db:migrate": "wrangler d1 execute control-flota --remote --file=server/schema.sql",
+    "db:migrate:local": "wrangler d1 execute control-flota --local --file=server/schema.sql",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  }
+}

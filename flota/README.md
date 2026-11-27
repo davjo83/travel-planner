@@ -19,17 +19,32 @@ liquidación al propietario, control de kilometraje y alertas de service.
 - **Siguiente período**: arma la rendición nueva con el km final anterior, mismos conductores y fechas siguientes.
 - Trae cargada la **planilla de muestra** (Hyundai Grand i10, LQ-2026-10-142); se borra desde Ajustes.
 
+## Usuarios y roles
+- **Administrador:** todo, incluidos usuarios, ajustes y respaldos.
+- **Operador/a:** carga vehículos, conductores y rendiciones. Una rendición *Definitiva* solo la modifica el administrador.
+- **Propietario:** solo ve sus vehículos asignados y sus rendiciones (puede compartir o descargar el PDF).
+
+El primer ingreso pide un **código de configuración** (variable `SETUP_CODE` del Worker) para crear el administrador.
+
 ## Datos
-Todo se guarda en el propio celular (funciona sin internet). Desde **Ajustes → Descargar respaldo**
-se genera un archivo para guardar en Drive/WhatsApp o pasar a otro teléfono.
+Todo se guarda en la nube (Cloudflare D1) y se comparte entre todos los celulares. Las fotos se comprimen
+en el teléfono antes de subirlas. Desde **Ajustes → Descargar respaldo** el administrador baja una copia completa (con fotos).
+
+## Publicar (Cloudflare Workers + D1)
+```
+cd flota
+npx wrangler d1 create control-flota        # copiar el database_id en wrangler.toml
+npm run db:migrate                          # crea las tablas
+npx wrangler secret put SETUP_CODE          # código para crear el administrador
+npm run deploy                              # empaqueta public/ y publica
+```
 
 ## Instalación en el celular
-Publicar la carpeta `flota/` en cualquier hosting estático con HTTPS (Cloudflare Pages, Vercel, GitHub Pages…), abrir el link y:
+Abrir el link publicado y:
 - **iPhone (Safari):** Compartir → *Agregar a inicio*.
 - **Android (Chrome):** menú ⋮ → *Instalar app*.
 
 ## Probar en la compu
 ```
-cd flota && python3 -m http.server 8080
+cd flota && npm run db:migrate:local && npx wrangler dev
 ```
-y abrir http://localhost:8080

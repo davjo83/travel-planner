@@ -1,4 +1,4 @@
-import { db, uid } from './db.js';
+import { db, uid, api } from './db.js';
 import {
   fmtGs, fmtNum, fmtKm, parseNum, esc, today, addDays, fmtFecha, fmtPeriodo, rangoDias, diasEntre,
   calcular, estadoService, estadoSeguro, comprimirImagen, CATEGORIAS_EGRESO, MANTENIMIENTO_ITEMS, fromISO,
@@ -19,6 +19,12 @@ const AJUSTES_DEF = {
   ultimaNotificacion: {},
 };
 let ajustes = { ...AJUSTES_DEF };
+let yo = null; // usuario logueado
+const puedeEditar = () => yo && yo.rol !== 'propietario';
+const esAdmin = () => yo?.rol === 'admin';
+const puedeTocarLiq = (l) => esAdmin() || (puedeEditar() && l.estado !== 'definitiva');
+const ROLES = { admin: 'Administrador', operador: 'Operador/a', propietario: 'Propietario' };
+const subir = async (file, max, q) => api.subirFoto(await comprimirImagen(file, max, q));
 
 // ---------------------------------------------------------------- iconos
 const I = {
@@ -100,10 +106,10 @@ function nav(activo) {
     ['', 'home', 'Inicio'],
     ['vehiculos', 'car', 'Vehículos'],
     ['rendiciones', 'doc', 'Rendiciones'],
-    ['conductores', 'user', 'Conductores'],
+    ...(puedeEditar() ? [['conductores', 'user', 'Conductores']] : []),
     ['ajustes', 'gear', 'Ajustes'],
   ];
-  return `<nav class="tabbar">${items
+  return `<nav class="tabbar" style="grid-template-columns:repeat(${items.length},1fr)">${items
     .map(([r, ic, t]) => `<a href="#/${r}" class="${activo === r ? 'on' : ''}">${icon(ic)}<span>${t}</span></a>`)
     .join('')}</nav>`;
 }
@@ -162,19 +168,19 @@ async function notificarAlertas(alertas) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const hoy = today();
   const reg = await navigator.serviceWorker?.getRegistration();
-  let cambio = false;
+  let enviadas = {};
+  try { enviadas = JSON.parse(localStorage.getItem('cf-notif') || '{}'); } catch {}
   for (const a of alertas) {
     const key = a.v.id + ':' + a.tipo;
-    if (ajustes.ultimaNotificacion?.[key] === hoy) continue;
+    if (enviadas[key] === hoy) continue;
     const opts = { body: `${nombreVeh(a.v)} (${a.v.matricula || ''}): ${a.texto}`, icon: 'img/icon-192.png', tag: key };
     try {
       if (reg) await reg.showNotification('Control de Flota', opts);
       else new Notification('Control de Flota', opts);
     } catch {}
-    ajustes.ultimaNotificacion = { ...(ajustes.ultimaNotificacion || {}), [key]: hoy };
-    cambio = true;
+    enviadas[key] = hoy;
   }
-  if (cambio) await db.put('ajustes', ajustes);
+  try { localStorage.setItem('cf-notif', JSON.stringify(enviadas)); } catch {}
 }
 
 // ================================================================ VISTAS
@@ -205,7 +211,7 @@ async function vInicio() {
       <div class="kpi"><span>Transferido este mes</span><b>${fmtGs(totalMes)}</b></div>
     </div>
 
-    <a class="btn primary block big" href="#/rendiciones/nueva">${icon('plus')} Nueva rendición</a>
+    ${puedeEditar() ? `<a class="btn primary block big" href="#/rendiciones/nueva">${icon('plus')} Nueva rendición</a>` : `<p class="muted small">Hola ${esc(yo.nombre)}: acá ves tus vehículos y sus rendiciones.</p>`}
 
     <h2 class="sec-title">Vehículos</h2>
     ${activos.length ? activos.map((v) => {
@@ -219,7 +225,7 @@ async function vInicio() {
           <div class="muted small">Última rendición: ${ult ? `${fmtFecha(ult.hasta)} · ${fmtGs(calcular(ult).total)}` : '—'}</div>
           ${serviceBar(s, true)}
         </div></a>`;
-    }).join('') : `<div class="empty">Todavía no cargaste vehículos.<br><a class="btn primary" href="#/vehiculos/nuevo">${icon('plus')} Agregar vehículo</a></div>`}
+    }).join('') : `<div class="empty">${puedeEditar() ? `Todavía no cargaste vehículos.<br><a class="btn primary" href="#/vehiculos/nuevo">${icon('plus')} Agregar vehículo</a>` : 'No tenés vehículos asignados.'}</div>`}
 
     <h2 class="sec-title">Últimas rendiciones <a href="#/rendiciones" class="link">Ver todas</a></h2>
     ${ultimas.length ? `<div class="list">${ultimas.map((l) => filaLiq(l, vmap[l.vehiculoId])).join('')}</div>` : '<p class="muted">Sin rendiciones aún.</p>'}
@@ -239,7 +245,7 @@ function filaLiq(l, v) {
 // ---------------------------------------------------------------- Vehículos
 async function vVehiculos() {
   const { vehiculos } = await cargar();
-  return `${header('Vehículos', { acciones: `<a class="icon-btn" href="#/vehiculos/nuevo" aria-label="Agregar">${icon('plus')}</a>` })}
+  return `${header('Vehículos', { acciones: puedeEditar() ? `<a class="icon-btn" href="#/vehiculos/nuevo" aria-label="Agregar">${icon('plus')}</a>` : '' })}
   <main class="page">
     ${vehiculos.length ? vehiculos.map((v) => `<a class="card veh-card ${v.activo === false ? 'inactivo' : ''}" href="#/vehiculos/${v.id}">
       ${fotoVeh(v, 'veh-foto')}
@@ -249,7 +255,7 @@ async function vVehiculos() {
         <div class="muted small">Propietario: ${esc(v.propietario?.nombre || '—')}</div>
         <div class="muted small">Tarifa: ${fmtGs(v.tarifaDiaria)} / día · ${fmtKm(v.kmActual)}</div>
       </div></a>`).join('') : '<div class="empty">Sin vehículos.</div>'}
-    <a class="btn primary block" href="#/vehiculos/nuevo">${icon('plus')} Agregar vehículo</a>
+    ${puedeEditar() ? `<a class="btn primary block" href="#/vehiculos/nuevo">${icon('plus')} Agregar vehículo</a>` : ''}
   </main>${nav('vehiculos')}`;
 }
 
@@ -265,10 +271,10 @@ async function vVehiculo(id) {
   const totalKm = propias.reduce((a, l) => a + calcular(l).recorrido, 0);
   const dato = (k, val) => `<div class="kv"><span>${k}</span><b>${esc(val || '—')}</b></div>`;
 
-  return `${header(nombreVeh(v), { back: '#/vehiculos', acciones: `<a class="icon-btn" href="#/vehiculos/${id}/editar" aria-label="Editar">${icon('edit')}</a>` })}
+  return `${header(nombreVeh(v), { back: '#/vehiculos', acciones: puedeEditar() ? `<a class="icon-btn" href="#/vehiculos/${id}/editar" aria-label="Editar">${icon('edit')}</a>` : '' })}
   <main class="page">
     <div class="hero-foto">${fotoVeh(v, 'hero-img')}</div>
-    <a class="btn primary block" href="#/rendiciones/nueva?v=${id}">${icon('plus')} Nueva rendición para este vehículo</a>
+    ${puedeEditar() ? `<a class="btn primary block" href="#/rendiciones/nueva?v=${id}">${icon('plus')} Nueva rendición para este vehículo</a>` : ''}
 
     <section class="card">
       <h3>${icon('wrench')} Service</h3>
@@ -278,10 +284,10 @@ async function vVehiculo(id) {
         ${dato('Último service', v.ultimoServiceKm ? `${fmtKm(v.ultimoServiceKm)}${v.ultimoServiceFecha ? ' · ' + fmtFecha(v.ultimoServiceFecha) : ''}` : '—')}
         ${dato('Intervalo', v.intervaloServiceKm ? fmtKm(v.intervaloServiceKm) : '—')}
       </div>
-      <div class="btn-row">
+      ${puedeEditar() ? `<div class="btn-row">
         <button class="btn" data-act="km">Actualizar km</button>
         <button class="btn primary" data-act="service">${icon('check')} Registrar service</button>
-      </div>
+      </div>` : ''}
     </section>
 
     <section class="card">
@@ -408,7 +414,7 @@ async function vVehiculoForm(id) {
     </fieldset>
     <fieldset><legend>Notas</legend><textarea name="notas" rows="3">${esc(x.notas || '')}</textarea></fieldset>
     <button class="btn primary block big" type="submit">Guardar vehículo</button>
-    ${v ? `<button class="btn danger block" type="button" id="del-veh">${icon('trash')} Eliminar vehículo</button>` : ''}
+    ${v && esAdmin() ? `<button class="btn danger block" type="button" id="del-veh">${icon('trash')} Eliminar vehículo</button>` : ''}
   </form></main>`;
 }
 
@@ -417,9 +423,12 @@ function bindVehiculoForm(id) {
   $app.querySelector('#foto-in').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    const data = await comprimirImagen(file, 1000, 0.8);
-    form.foto.value = data;
-    $app.querySelector('#foto-prev').innerHTML = `<img class="hero-img" src="${data}">`;
+    try {
+      toast('Subiendo foto…');
+      const url = await subir(file, 1000, 0.8);
+      form.foto.value = url;
+      $app.querySelector('#foto-prev').innerHTML = `<img class="hero-img" src="${esc(url)}">`;
+    } catch (err) { toast(err.message, 'err'); }
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -447,7 +456,7 @@ function bindVehiculoForm(id) {
       seguro: { aseguradora: fd.s_aseguradora.trim(), poliza: fd.s_poliza.trim(), vencimiento: fd.s_vencimiento },
       notas: fd.notas,
     };
-    await db.put('vehiculos', v);
+    try { await db.put('vehiculos', v); } catch (err) { return toast(err.message, 'err'); }
     toast('Vehículo guardado', 'ok');
     location.hash = `#/vehiculos/${v.id}`;
   });
@@ -523,14 +532,14 @@ async function vRendiciones(query) {
   const vmap = Object.fromEntries(vehiculos.map((v) => [v.id, v]));
   const lista = filtro ? liquidaciones.filter((l) => l.vehiculoId === filtro) : liquidaciones;
   const total = lista.reduce((a, l) => a + calcular(l).total, 0);
-  return `${header('Rendiciones', { acciones: `<a class="icon-btn" href="#/rendiciones/nueva" aria-label="Nueva">${icon('plus')}</a>` })}
+  return `${header('Rendiciones', { acciones: puedeEditar() ? `<a class="icon-btn" href="#/rendiciones/nueva" aria-label="Nueva">${icon('plus')}</a>` : '' })}
   <main class="page">
     <label class="f">Filtrar por vehículo
       <select id="filtro"><option value="">Todos los vehículos</option>${vehiculos.map((v) => `<option value="${v.id}" ${v.id === filtro ? 'selected' : ''}>${esc(nombreVeh(v))} · ${esc(v.matricula || '')}</option>`).join('')}</select>
     </label>
     <div class="kpis"><div class="kpi"><span>Rendiciones</span><b>${lista.length}</b></div><div class="kpi"><span>Total transferido</span><b>${fmtGs(total)}</b></div></div>
     ${lista.length ? `<div class="list">${lista.map((l) => filaLiq(l, vmap[l.vehiculoId])).join('')}</div>` : '<div class="empty">No hay rendiciones.</div>'}
-    <a class="btn primary block big" href="#/rendiciones/nueva${filtro ? '?v=' + filtro : ''}">${icon('plus')} Nueva rendición</a>
+    ${puedeEditar() ? `<a class="btn primary block big" href="#/rendiciones/nueva${filtro ? '?v=' + filtro : ''}">${icon('plus')} Nueva rendición</a>` : ''}
   </main>${nav('rendiciones')}`;
 }
 
@@ -539,16 +548,18 @@ async function vRendicion(id) {
   const l = await db.get('liquidaciones', id);
   if (!l) return vNoEncontrado();
   const v = await db.get('vehiculos', l.vehiculoId);
-  return `${header(l.numero || 'Rendición', { back: '#/rendiciones', acciones: `<a class="icon-btn" href="#/rendiciones/${id}/editar" aria-label="Editar">${icon('edit')}</a>` })}
+  const tocar = puedeTocarLiq(l);
+  return `${header(l.numero || 'Rendición', { back: '#/rendiciones', acciones: tocar ? `<a class="icon-btn" href="#/rendiciones/${id}/editar" aria-label="Editar">${icon('edit')}</a>` : '' })}
   <main class="page page-planilla">
     <div class="btn-row no-print sticky-actions">
       <button class="btn" data-act="compartir">${icon('share')} Compartir</button>
       <button class="btn" data-act="imprimir">${icon('print')} PDF / Imprimir</button>
-      <button class="btn" data-act="siguiente">${icon('copy')} Siguiente período</button>
+      ${puedeEditar() ? `<button class="btn" data-act="siguiente">${icon('copy')} Siguiente período</button>` : ''}
     </div>
-    ${l.estado !== 'definitiva' ? `<button class="btn primary block no-print" data-act="definitiva">${icon('check')} Marcar como definitiva</button>` : ''}
+    ${l.estado !== 'definitiva' && puedeEditar() ? `<button class="btn primary block no-print" data-act="definitiva">${icon('check')} Marcar como definitiva</button>` : ''}
     ${planillaHTML(l, v, ajustes)}
-    <button class="btn danger block no-print" data-act="borrar">${icon('trash')} Eliminar rendición</button>
+    ${l.actualizadoPor ? `<p class="muted small no-print">Última modificación: ${esc(l.actualizadoPor)} · ${new Date(l.actualizado).toLocaleString('es-PY')}</p>` : ''}
+    ${tocar ? `<button class="btn danger block no-print" data-act="borrar">${icon('trash')} Eliminar rendición</button>` : ''}
   </main>`;
 }
 
@@ -565,6 +576,7 @@ function bindRendicion(id) {
     window.open('https://wa.me/?text=' + encodeURIComponent(texto), '_blank');
   });
   on('definitiva', async () => {
+    if (!(await confirmar('Marcar como definitiva', esAdmin() ? '¿Confirmás que la rendición está cerrada?' : 'Una vez definitiva, solo el administrador podrá modificarla. ¿Confirmás?'))) return;
     const l = await db.get('liquidaciones', id);
     l.estado = 'definitiva';
     l.actualizado = new Date().toISOString();
@@ -959,10 +971,11 @@ function bindRendicionForm(id) {
     if (t.dataset.foto) {
       const file = t.files[0];
       if (!file) return;
-      comprimirImagen(file).then((data) => {
-        set(draft, t.dataset.foto, data);
+      toast('Subiendo foto…');
+      subir(file).then((url) => {
+        set(draft, t.dataset.foto, url);
         refrescarFotos(t.dataset.foto);
-      }).catch(() => toast('No se pudo cargar la foto', 'err'));
+      }).catch((err) => toast(err.message || 'No se pudo cargar la foto', 'err'));
     }
   });
 
@@ -1060,7 +1073,9 @@ async function guardarRendicion(id) {
   d.creado ||= ahora;
   d.actualizado = ahora;
   delete d.ejemplo;
-  await db.put('liquidaciones', d);
+  d.actualizadoPor = yo.nombre;
+  if (!d.creadoPor) d.creadoPor = yo.nombre;
+  try { await db.put('liquidaciones', d); } catch (err) { return toast(err.message, 'err'); }
 
   // Actualiza el vehículo: kilometraje y service
   let cambio = false;
@@ -1078,11 +1093,21 @@ async function guardarRendicion(id) {
 
 // ---------------------------------------------------------------- Ajustes
 async function vAjustes() {
-  const { vehiculos, conductores, liquidaciones } = await cargar();
-  const hayEjemplo = [...vehiculos, ...conductores, ...liquidaciones].some((x) => x.ejemplo);
   const notif = 'Notification' in window ? Notification.permission : 'no-soportado';
+  let hayEjemplo = false;
+  if (esAdmin()) {
+    const { vehiculos, conductores, liquidaciones } = await cargar();
+    hayEjemplo = [...vehiculos, ...conductores, ...liquidaciones].some((x) => x.ejemplo);
+  }
   return `${header('Ajustes')}
-  <main class="page"><form id="fajustes" class="form">
+  <main class="page">
+  <section class="card">
+    <h3>${icon('user')} Mi cuenta</h3>
+    <div class="kvs"><div class="kv"><span>Nombre</span><b>${esc(yo.nombre)}</b></div><div class="kv"><span>Usuario</span><b>${esc(yo.usuario)}</b></div><div class="kv"><span>Rol</span><b>${ROLES[yo.rol]}</b></div></div>
+    <div class="btn-row"><button class="btn" data-act="pass">Cambiar contraseña</button><button class="btn danger" data-act="salir">Cerrar sesión</button></div>
+  </section>
+  ${esAdmin() ? `<a class="card row-link" href="#/usuarios">${icon('user')} <div><b>Usuarios y permisos</b><div class="muted small">Crear accesos para operadores y propietarios</div></div></a>
+  <form id="fajustes" class="form">
     <fieldset><legend>Empresa (encabezado de la planilla)</legend>
       <label class="f">Nombre<input name="empresa" value="${esc(ajustes.empresa)}"></label>
       <label class="f">Título<input name="subtitulo" value="${esc(ajustes.subtitulo)}"></label>
@@ -1096,16 +1121,16 @@ async function vAjustes() {
       </label>
       <button type="submit" class="btn primary block">Guardar ajustes</button>
     </fieldset>
-  </form>
+  </form>` : ''}
   <section class="card">
     <h3>${icon('alert')} Notificaciones</h3>
-    <p class="small muted">Las alertas siempre aparecen en la pantalla de Inicio. Además, podés activar avisos del celular (en iPhone funcionan solo con la app instalada en la pantalla de inicio).</p>
+    <p class="small muted">Las alertas de service y seguro siempre aparecen en Inicio. Además podés activar avisos en este celular (en iPhone, solo con la app agregada a la pantalla de inicio).</p>
     <p class="small">Estado: <b>${notif === 'granted' ? 'Activadas' : notif === 'denied' ? 'Bloqueadas (activalas desde los ajustes del navegador)' : notif === 'no-soportado' ? 'No disponibles en este navegador' : 'Sin activar'}</b></p>
     ${notif === 'default' ? '<button class="btn" data-act="notif">Activar notificaciones</button>' : ''}
   </section>
-  <section class="card">
+  ${esAdmin() ? `<section class="card">
     <h3>Respaldo de datos</h3>
-    <p class="small muted">Los datos se guardan en este celular. Hacé un respaldo cada tanto (y guardalo en Drive o WhatsApp) para no perder nada o para pasarlo a otro teléfono.</p>
+    <p class="small muted">Los datos están en la nube, pero conviene descargar un respaldo completo (con fotos) de vez en cuando.</p>
     <div class="btn-row">
       <button class="btn primary" data-act="exportar">Descargar respaldo</button>
       <label class="btn">Restaurar respaldo<input type="file" accept="application/json,.json" id="importar" hidden></label>
@@ -1114,42 +1139,61 @@ async function vAjustes() {
   <section class="card">
     <h3>Planilla de muestra</h3>
     ${hayEjemplo
-      ? '<p class="small muted">Tenés cargado el ejemplo (Hyundai Grand i10, LQ-2026-10-142). Cuando ya no lo necesites, borralo.</p><button class="btn danger" data-act="borrar-ejemplo">Borrar datos de ejemplo</button>'
+      ? '<p class="small muted">Está cargado el ejemplo (Hyundai Grand i10, LQ-2026-10-142). Cuando ya no lo necesiten, borralo.</p><button class="btn danger" data-act="borrar-ejemplo">Borrar datos de ejemplo</button>'
       : '<p class="small muted">Podés volver a cargar la planilla de muestra para ver cómo se completa.</p><button class="btn" data-act="cargar-ejemplo">Cargar planilla de muestra</button>'}
-  </section>
-  <p class="center muted small">Control de Flota · v1.0</p>
+  </section>` : ''}
+  <p class="center muted small">Control de Flota · v2.0</p>
   </main>${nav('ajustes')}`;
 }
 
 function bindAjustes() {
   const form = $app.querySelector('#fajustes');
-  form.addEventListener('submit', async (e) => {
+  form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(form));
     ajustes = { ...ajustes, ...fd, umbralServiceKm: parseNum(fd.umbralServiceKm), diasAvisoSeguro: parseNum(fd.diasAvisoSeguro), periodo: parseNum(fd.periodo) };
-    await db.put('ajustes', ajustes);
-    toast('Ajustes guardados', 'ok');
+    try { await db.put('ajustes', ajustes); toast('Ajustes guardados', 'ok'); } catch (err) { toast(err.message, 'err'); }
   });
   const on = (act, fn) => $app.querySelector(`[data-act="${act}"]`)?.addEventListener('click', fn);
   on('notif', async () => { await Notification.requestPermission(); router(); });
+  on('salir', async () => {
+    if (!(await confirmar('Cerrar sesión', '¿Querés salir de tu cuenta en este celular?', 'Salir'))) return;
+    await api.logout().catch(() => {});
+    yo = null;
+    location.hash = '#/';
+    pantallaLogin();
+  });
+  on('pass', async () => {
+    const r = await modal({
+      titulo: 'Cambiar contraseña',
+      cuerpo: `<label class="f">Contraseña actual<input type="password" id="p-a" autocomplete="current-password"></label>
+               <label class="f">Nueva contraseña (mínimo 6)<input type="password" id="p-n" autocomplete="new-password"></label>`,
+      botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Guardar', valor: (d) => ({ a: d.querySelector('#p-a').value, n: d.querySelector('#p-n').value }) }],
+    });
+    if (!r) return;
+    try { await api.cambiarPassword(r.a, r.n); toast('Contraseña actualizada', 'ok'); } catch (err) { toast(err.message, 'err'); }
+  });
   on('exportar', async () => {
-    const data = await db.exportAll();
-    const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-    const nombre = `control-flota-respaldo-${today()}.json`;
-    const file = new File([blob], nombre, { type: 'application/json' });
-    if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: 'Respaldo Control de Flota' }); return; } catch (e) { if (e.name === 'AbortError') return; }
-    }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = nombre;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    try {
+      toast('Preparando respaldo…');
+      const data = await db.exportAll();
+      const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+      const nombre = `control-flota-respaldo-${today()}.json`;
+      const file = new File([blob], nombre, { type: 'application/json' });
+      if (navigator.canShare?.({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: 'Respaldo Control de Flota' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = nombre;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } catch (err) { toast(err.message, 'err'); }
   });
   $app.querySelector('#importar')?.addEventListener('change', async (e) => {
     const f = e.target.files[0];
     if (!f) return;
-    if (!(await confirmar('Restaurar respaldo', 'Se reemplazarán TODOS los datos actuales por los del respaldo. ¿Continuar?', 'Restaurar', 'danger'))) return;
+    if (!(await confirmar('Restaurar respaldo', 'Se reemplazarán TODOS los datos (vehículos, conductores y rendiciones) por los del respaldo. ¿Continuar?', 'Restaurar', 'danger'))) return;
     try {
       await db.importAll(JSON.parse(await f.text()));
       ajustes = { ...AJUSTES_DEF, ...((await db.get('ajustes', 'general')) || {}) };
@@ -1173,6 +1217,86 @@ function bindAjustes() {
   });
 }
 
+// ---------------------------------------------------------------- Usuarios (solo admin)
+async function vUsuarios() {
+  const usuarios = await api.usuarios();
+  const vehiculos = await db.all('vehiculos');
+  const vmap = Object.fromEntries(vehiculos.map((v) => [v.id, v]));
+  return `${header('Usuarios', { back: '#/ajustes', acciones: `<button class="icon-btn" data-act="nuevo" aria-label="Agregar">${icon('plus')}</button>` })}
+  <main class="page">
+    <div class="hint">${icon('user')}<div><b>Administrador:</b> todo. <b>Operador/a:</b> carga vehículos, conductores y rendiciones; las definitivas solo las cambia el administrador. <b>Propietario:</b> solo ve sus vehículos y rendiciones.</div></div>
+    <div class="list">${usuarios.map((u) => `<button class="row" data-edit="${u.id}">
+      <div><b>${esc(u.nombre)}</b> ${u.activo ? '' : '<span class="badge borrador">Desactivado</span>'}
+        <div class="muted small">@${esc(u.usuario)} · ${ROLES[u.rol]}</div>
+        ${u.rol === 'propietario' ? `<div class="muted small">Ve: ${u.vehiculos.map((id) => esc(vmap[id] ? `${nombreVeh(vmap[id])} ${vmap[id].matricula || ''}` : '—')).join(', ') || 'ningún vehículo'}</div>` : ''}
+      </div>${u.id === yo.id ? '<span class="chip">Vos</span>' : ''}</button>`).join('')}</div>
+    <button class="btn primary block" data-act="nuevo">${icon('plus')} Crear usuario</button>
+  </main>${nav('ajustes')}`;
+}
+
+async function editarUsuario(u) {
+  const vehiculos = await db.all('vehiculos');
+  const nuevo = !u;
+  u = u || { usuario: '', nombre: '', rol: 'operador', vehiculos: [], activo: true };
+  const botones = [{ texto: 'Cancelar', valor: null }];
+  if (!nuevo && u.id !== yo.id) botones.push({ texto: 'Eliminar', valor: 'eliminar', clase: 'danger' });
+  botones.push({
+    texto: 'Guardar',
+    valor: (d) => {
+      const q = (s) => d.querySelector(s);
+      const r = {
+        usuario: q('#u-usuario').value.trim(), nombre: q('#u-nombre').value.trim(), rol: q('#u-rol').value,
+        password: q('#u-pass').value, activo: q('#u-activo').checked,
+        vehiculos: [...d.querySelectorAll('[data-uv]:checked')].map((x) => x.value),
+      };
+      if (!r.nombre || !r.usuario) { toast('Completá nombre y usuario', 'err'); return undefined; }
+      if ((nuevo || r.password) && r.password.length < 6) { toast('La contraseña debe tener al menos 6 caracteres', 'err'); return undefined; }
+      return r;
+    },
+  });
+  const r = await modal({
+    titulo: nuevo ? 'Nuevo usuario' : 'Editar usuario',
+    cuerpo: `<label class="f">Nombre y apellido<input id="u-nombre" value="${esc(u.nombre)}"></label>
+      <label class="f">Usuario (para entrar)<input id="u-usuario" value="${esc(u.usuario)}" autocapitalize="none" ${nuevo ? '' : 'disabled'}></label>
+      <label class="f">Rol<select id="u-rol" ${u.id === yo.id ? 'disabled' : ''}>${Object.entries(ROLES).map(([k, t]) => `<option value="${k}" ${u.rol === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <div id="u-vehs" ${u.rol === 'propietario' ? '' : 'hidden'}><p class="small muted">Vehículos que puede ver:</p>
+        ${vehiculos.map((v) => `<label class="check small"><input type="checkbox" data-uv value="${v.id}" ${u.vehiculos.includes(v.id) ? 'checked' : ''}> ${esc(nombreVeh(v))} · ${esc(v.matricula || '')} (${esc(v.propietario?.nombre || '')})</label>`).join('') || '<p class="small">No hay vehículos cargados.</p>'}
+      </div>
+      <label class="f">${nuevo ? 'Contraseña (mínimo 6)' : 'Nueva contraseña (dejar vacío para no cambiar)'}<input id="u-pass" type="text" autocomplete="new-password" autocapitalize="none"></label>
+      <label class="check"><input type="checkbox" id="u-activo" ${u.activo ? 'checked' : ''} ${u.id === yo.id ? 'disabled' : ''}> Usuario activo</label>`,
+    botones,
+  });
+  if (!r) return;
+  try {
+    if (r === 'eliminar') {
+      if (await confirmar('Eliminar usuario', `¿Eliminar el acceso de ${u.nombre}?`, 'Eliminar', 'danger')) await api.borrarUsuario(u.id);
+    } else if (nuevo) {
+      await api.crearUsuario(r);
+      await modal({ titulo: 'Usuario creado', cuerpo: `<p>Pasale estos datos a <b>${esc(r.nombre)}</b>:</p><p>Link: <b>${esc(location.origin)}</b><br>Usuario: <b>${esc(r.usuario.toLowerCase())}</b><br>Contraseña: <b>${esc(r.password)}</b></p><p class="small muted">Puede cambiar la contraseña desde Ajustes.</p>`, botones: [{ texto: 'Listo', valor: true }] });
+    } else {
+      const cambios = { nombre: r.nombre, vehiculos: r.vehiculos };
+      if (u.id !== yo.id) { cambios.rol = r.rol; cambios.activo = r.activo; }
+      if (r.password) cambios.password = r.password;
+      await api.editarUsuario(u.id, cambios);
+      toast('Usuario actualizado', 'ok');
+    }
+  } catch (err) { toast(err.message, 'err'); }
+}
+
+function bindUsuarios() {
+  $app.querySelectorAll('[data-act="nuevo"]').forEach((b) => b.addEventListener('click', async () => { await editarUsuario(); router(); }));
+  $app.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', async () => {
+    const u = (await api.usuarios()).find((x) => x.id === b.dataset.edit);
+    await editarUsuario(u);
+    router();
+  }));
+}
+function rolChange(e) {
+  if (e.target.id !== 'u-rol') return;
+  const box = document.getElementById('u-vehs');
+  if (box) box.hidden = e.target.value !== 'propietario';
+}
+
 async function cargarEjemplo() {
   const { vehiculo, conductor, liquidacion } = datosEjemplo();
   await db.put('vehiculos', vehiculo);
@@ -1184,16 +1308,57 @@ function vNoEncontrado() {
   return `${header('No encontrado', { back: '#/' })}<main class="page"><div class="empty">No se encontró lo que buscabas.</div></main>${nav('')}`;
 }
 
+function vSinPermiso() {
+  return `${header('Sin permiso', { back: '#/' })}<main class="page"><div class="empty">Tu usuario no tiene permiso para esta sección.</div></main>${nav('')}`;
+}
+
+// ---------------------------------------------------------------- Login / primer uso
+function pantallaLogin(setup = false) {
+  document.body.classList.remove('con-resumen');
+  $app.innerHTML = `<main class="login">
+    <div class="login-card">
+      <img src="img/icon-192.png" alt="" class="login-logo">
+      <h1>Control de Flota</h1>
+      <p class="muted small">${setup ? 'Primer uso: creá el usuario <b>administrador</b>.' : 'Ingresá con tu usuario y contraseña.'}</p>
+      <form id="flogin" class="form">
+        ${setup ? '<label class="f">Código de configuración<input name="codigo" required autocapitalize="characters" autocomplete="off"></label><label class="f">Tu nombre<input name="nombre" required autocomplete="name"></label>' : ''}
+        <label class="f">Usuario<input name="usuario" required autocapitalize="none" autocomplete="username"></label>
+        <label class="f">Contraseña<input name="password" type="password" required autocomplete="${setup ? 'new-password' : 'current-password'}" ${setup ? 'minlength="6"' : ''}></label>
+        <button class="btn primary block big" type="submit">${setup ? 'Crear administrador' : 'Ingresar'}</button>
+        <p class="error small" id="login-err"></p>
+      </form>
+      ${setup ? '' : '<p class="muted small">¿No tenés usuario? Pedíselo al administrador.</p>'}
+    </div></main>`;
+  const form = $app.querySelector('#flogin');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = Object.fromEntries(new FormData(form));
+    const btn = form.querySelector('button');
+    btn.disabled = true;
+    try {
+      if (setup) await api.setup(fd);
+      else await api.login(fd.usuario, fd.password);
+      await arrancar();
+    } catch (err) {
+      $app.querySelector('#login-err').textContent = err.message;
+      btn.disabled = false;
+    }
+  });
+}
+
 // ================================================================ ROUTER
 async function router() {
+  if (!yo) return;
   const raw = location.hash.replace(/^#\/?/, '');
   const [path, qs] = raw.split('?');
   const q = new URLSearchParams(qs || '');
   const p = path.split('/').filter(Boolean);
   let html = '';
   let bind = null;
+  const editarRuta = (p[0] === 'vehiculos' && (p[1] === 'nuevo' || p[2] === 'editar')) || (p[0] === 'rendiciones' && (p[1] === 'nueva' || p[2] === 'editar')) || p[0] === 'conductores';
   try {
-    if (!p.length) html = await vInicio();
+    if (editarRuta && !puedeEditar()) html = vSinPermiso();
+    else if (!p.length) html = await vInicio();
     else if (p[0] === 'vehiculos') {
       if (!p[1]) html = await vVehiculos();
       else if (p[1] === 'nuevo') { html = await vVehiculoForm(null); bind = () => bindVehiculoForm(null); }
@@ -1202,35 +1367,66 @@ async function router() {
     } else if (p[0] === 'rendiciones') {
       if (!p[1]) { html = await vRendiciones(q); bind = () => $app.querySelector('#filtro')?.addEventListener('change', (e) => (location.hash = '#/rendiciones' + (e.target.value ? '?v=' + e.target.value : ''))); }
       else if (p[1] === 'nueva') { html = await vRendicionForm(null, q); bind = () => bindRendicionForm(null); }
-      else if (p[2] === 'editar') { html = await vRendicionForm(p[1], q); bind = () => bindRendicionForm(p[1]); }
+      else if (p[2] === 'editar') {
+        const l = await db.get('liquidaciones', p[1]);
+        if (l && !puedeTocarLiq(l)) html = `${header('Rendición definitiva', { back: `#/rendiciones/${p[1]}` })}<main class="page"><div class="empty">Esta rendición ya es definitiva. Solo el administrador puede modificarla.</div></main>`;
+        else { html = await vRendicionForm(p[1], q); bind = () => bindRendicionForm(p[1]); }
+      }
       else { html = await vRendicion(p[1]); bind = () => bindRendicion(p[1]); }
     } else if (p[0] === 'conductores') { html = await vConductores(); bind = bindConductores; }
     else if (p[0] === 'ajustes') { html = await vAjustes(); bind = bindAjustes; }
+    else if (p[0] === 'usuarios') {
+      if (esAdmin()) { html = await vUsuarios(); bind = bindUsuarios; } else html = vSinPermiso();
+    }
     else html = vNoEncontrado();
   } catch (err) {
     console.error(err);
-    html = `${header('Error', { back: '#/' })}<main class="page"><div class="empty">Ocurrió un error: ${esc(err.message)}</div></main>`;
+    html = `${header('Error', { back: '#/' })}<main class="page"><div class="empty">${esc(err.message)}<br><button class="btn" onclick="location.reload()">Reintentar</button></div></main>${nav('')}`;
   }
+  if (!yo) return;
   $app.innerHTML = html;
   document.body.classList.toggle('con-resumen', !!$app.querySelector('#resumen-fijo'));
   window.scrollTo(0, 0);
   bind?.();
 }
 
-async function init() {
+async function arrancar() {
+  let estado;
+  try {
+    estado = await api.estado();
+  } catch (err) {
+    $app.innerHTML = `<main class="login"><div class="login-card"><h1>Sin conexión</h1><p class="muted">${esc(err.message)}</p><button class="btn primary" onclick="location.reload()">Reintentar</button></div></main>`;
+    return;
+  }
+  if (estado.setup) return pantallaLogin(true);
+  if (!estado.usuario) return pantallaLogin(false);
+  yo = estado.usuario;
   const guardados = await db.get('ajustes', 'general');
   ajustes = { ...AJUSTES_DEF, ...(guardados || {}) };
-  if (!guardados || !ajustes.ejemploCargado) {
+  if (esAdmin() && !ajustes.ejemploCargado) {
     // Primera vez: se carga la planilla de muestra
     const vs = await db.all('vehiculos');
     if (!vs.length) await cargarEjemplo();
     ajustes.ejemploCargado = true;
     await db.put('ajustes', ajustes);
   }
-  navigator.storage?.persist?.();
-  window.addEventListener('hashchange', router);
   router();
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+let iniciado = false;
+function init() {
+  if (iniciado) return;
+  iniciado = true;
+  window.addEventListener('hashchange', router);
+  document.body.addEventListener('change', rolChange);
+  window.addEventListener('sesion-vencida', () => {
+    if (!yo) return;
+    yo = null;
+    toast('Tu sesión terminó. Ingresá de nuevo.', 'err');
+    pantallaLogin(false);
+  });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  arrancar();
 }
 
 init();
