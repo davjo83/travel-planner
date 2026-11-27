@@ -244,8 +244,8 @@ async function notificarAlertas(alertas) {
     if (enviadas[key] === hoy) continue;
     const opts = { body: `${nombreVeh(a.v)} (${a.v.matricula || ''}): ${a.texto}`, icon: 'img/icon-192.png', tag: key };
     try {
-      if (reg) await reg.showNotification('Control de Flota', opts);
-      else new Notification('Control de Flota', opts);
+      if (reg) await reg.showNotification('Feribar Flota', opts);
+      else new Notification('Feribar Flota', opts);
     } catch {}
     enviadas[key] = hoy;
   }
@@ -268,7 +268,7 @@ async function vInicio() {
   const delMes = liquidaciones.filter((l) => (l.hasta || '').slice(0, 7) === mesActual);
   const totalMes = delMes.reduce((a, l) => a + calcular(l).total, 0);
 
-  return `${header('Control de Flota')}
+  return `${header('Feribar Flota')}
   <main class="page">
     ${!standalone ? `<div class="hint">${icon('share')} <div><b>Instalala en el celular:</b> en iPhone tocá <i>Compartir → Agregar a inicio</i>; en Android, menú ⋮ → <i>Instalar app</i>.</div></div>` : ''}
     ${alertas.length ? `<section class="alertas">${alertas
@@ -1374,7 +1374,7 @@ async function vAjustes() {
       : '<p class="small muted">Podés volver a cargar la planilla de muestra para ver cómo se completa.</p><button class="btn" data-act="cargar-ejemplo">Cargar planilla de muestra</button>'}
   </section>` : ''}
   <button class="btn danger block" data-act="salir">Cerrar sesión</button>
-  <p class="center muted small">Control de Flota · v3.0</p>
+  <p class="center muted small">Feribar Flota · v3.0</p>
   </main>`;
 }
 
@@ -1408,7 +1408,7 @@ function bindAjustes() {
       const nombre = `control-flota-respaldo-${today()}.json`;
       const file = new File([blob], nombre, { type: 'application/json' });
       if (navigator.canShare?.({ files: [file] })) {
-        try { await navigator.share({ files: [file], title: 'Respaldo Control de Flota' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+        try { await navigator.share({ files: [file], title: 'Respaldo Feribar Flota' }); return; } catch (e) { if (e.name === 'AbortError') return; }
       }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -1669,7 +1669,7 @@ async function editarUsuario(u, borrador = null) {
       }
     } else if (nuevo) {
       await api.crearUsuario(r);
-      const txt = `Control de Flota\nLink: ${location.origin}\nUsuario: ${r.usuario}\nContraseña provisoria: ${r.password}\n(La vas a cambiar al entrar.)`;
+      const txt = `Feribar Flota\nLink: ${location.origin}\nUsuario: ${r.usuario}\nContraseña provisoria: ${r.password}\n(La vas a cambiar al entrar.)`;
       await modal({
         titulo: 'Usuario creado',
         cuerpo: `<p>Pasale estos datos a <b>${esc(r.nombre)}</b>:</p><pre class="datos-acceso">${esc(txt)}</pre>
@@ -1720,7 +1720,7 @@ function vSinPermiso() {
 function tarjetaLogin(cuerpo) {
   document.body.classList.remove('con-resumen');
   $app.innerHTML = `<main class="login"><div class="login-card">
-    <img src="img/icon-192.png" alt="" class="login-logo"><h1>Control de Flota</h1>${cuerpo}</div></main>`;
+    <img src="img/icon-192.png" alt="" class="login-logo"><h1>Feribar Flota</h1>${cuerpo}</div></main>`;
 }
 function formLogin(sel, fn) {
   const form = $app.querySelector(sel);
@@ -1769,7 +1769,7 @@ function pantallaLogin(setup = false) {
 
 function pantallaDosPasos(reto) {
   tarjetaLogin(`<div class="paso-ico">${icon('lock')}</div>
-    <p class="small"><b>Verificación en dos pasos</b><br>Abrí tu app autenticadora y escribí el código de 6 números de <i>Control de Flota</i>.</p>
+    <p class="small"><b>Verificación en dos pasos</b><br>Abrí tu app autenticadora y escribí el código de 6 números de <i>Feribar Flota</i>.</p>
     <form id="f2" class="form">
       <input name="codigo" class="codigo-in grande" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="000000" required>
       <button class="btn primary block big" type="submit">Verificar</button>

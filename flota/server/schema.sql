@@ -1,4 +1,4 @@
--- Base de datos de Control de Flota (Cloudflare D1)
+-- Base de datos de Feribar Flota (Cloudflare D1)
 CREATE TABLE IF NOT EXISTS usuarios (
   id TEXT PRIMARY KEY,
   usuario TEXT NOT NULL UNIQUE,

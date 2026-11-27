@@ -60,7 +60,7 @@ export const db = {
   del: (col, id) => req('DELETE', `docs/${col}/${encodeURIComponent(id)}`),
   exportAll: () => req('GET', 'respaldo'),
   importAll: (data) => {
-    if (!data || data.app !== 'control-flota') throw new Error('El archivo no es un respaldo de Control de Flota.');
+    if (!data || data.app !== 'control-flota') throw new Error('El archivo no es un respaldo de Feribar Flota.');
     return req('POST', 'respaldo', data);
   },
 };

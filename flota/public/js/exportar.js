@@ -188,7 +188,7 @@ export async function pdfInforme({ titulo, subtitulo, empresa, filas }) {
   const azul = [15, 42, 79];
   pdf.setFillColor(...azul); pdf.rect(0, 0, 297, 22, 'F');
   pdf.setTextColor(255); pdf.setFont('helvetica', 'bold'); pdf.setFontSize(15);
-  pdf.text(empresa || 'Control de Flota', 10, 10);
+  pdf.text(empresa || 'Feribar Flota', 10, 10);
   pdf.setFontSize(10); pdf.setFont('helvetica', 'normal');
   pdf.text(titulo, 10, 16.5);
   pdf.text(`Emitido el ${fmtFecha(today())}`, 287, 16.5, { align: 'right' });

@@ -1,4 +1,4 @@
-// Control de Flota — servidor (Cloudflare Worker + D1)
+// Feribar Flota — servidor (Cloudflare Worker + D1)
 // Sirve la app y una API con usuarios, roles, seguridad (dos pasos, bloqueo por
 // intentos, recuperación por correo, registro de actividad) y datos compartidos.
 import { ASSETS } from './assets.js';
@@ -166,7 +166,7 @@ async function enviarCorreo(env, to, asunto, html) {
   const text = html.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/\n{3,}/g, '\n\n').trim();
   for (const from of [env.EMAIL_FROM || 'avisos@globocreativo.com', 'facturacion@globocreativo.com']) {
     try {
-      await env.EMAIL.send({ to, from: { email: from, name: 'Control de Flota' }, subject: asunto, html, text });
+      await env.EMAIL.send({ to, from: { email: from, name: 'Feribar Flota' }, subject: asunto, html, text });
       return true;
     } catch (e) { console.warn('correo', from, e?.message || e); }
   }
@@ -318,7 +318,7 @@ async function api(req, env, url) {
       await env.DB.prepare('INSERT INTO retos (token, usuario_id, tipo, codigo, expira) VALUES (?, ?, ?, ?, ?)')
         .bind(randHex(16), row.id, 'recuperar', await sha256(codigo + row.id), Date.now() + 15 * 60000).run();
       await enviarCorreo(env, row.email, `Tu código para recuperar el acceso: ${codigo}`,
-        `<p>Hola ${row.nombre}:</p><p>Pediste recuperar el acceso a <b>Control de Flota</b> (usuario <b>${row.usuario}</b>).</p>
+        `<p>Hola ${row.nombre}:</p><p>Pediste recuperar el acceso a <b>Feribar Flota</b> (usuario <b>${row.usuario}</b>).</p>
          <p style="font-size:28px;font-weight:800;letter-spacing:6px">${codigo}</p>
          <p>El código vence en 15 minutos. Si no fuiste vos, ignorá este correo: tu contraseña sigue igual.</p>`);
       await registrar(env, req, row.nombre, 'Recuperación pedida', `Código enviado a ${row.email.replace(/(^.).*(@.*$)/, '$1***$2')}`);
@@ -385,8 +385,7 @@ async function api(req, env, url) {
       if (!(await passOk())) return err('La contraseña no es correcta.', 403);
       const secret = totpSecret();
       await env.DB.prepare('UPDATE usuarios SET totp_pendiente = ? WHERE id = ?').bind(secret, u.id).run();
-      const emisor = (await leerAjustes(env)).empresa || 'Control de Flota';
-      return json({ secret, uri: totpUri(secret, u.usuario, `Flota ${emisor}`) });
+      return json({ secret, uri: totpUri(secret, u.usuario, 'Feribar Flota') });
     }
     if (p[1] === 'confirmar' && m === 'POST') {
       if (!row.totp_pendiente) return err('Primero iniciá la activación.');
@@ -570,7 +569,7 @@ async function api(req, env, url) {
     }
     if (m === 'POST') {
       const b = await body();
-      if (b.app !== 'control-flota') return err('El archivo no es un respaldo de Control de Flota.');
+      if (b.app !== 'control-flota') return err('El archivo no es un respaldo de Feribar Flota.');
       const stmts = [env.DB.prepare('DELETE FROM docs')];
       for (const c of COLECCIONES)
         for (const d of b[c] || [])

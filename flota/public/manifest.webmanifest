@@ -1,6 +1,6 @@
 {
-  "name": "Control de Flota",
-  "short_name": "Flota",
+  "name": "Feribar Flota",
+  "short_name": "Feribar Flota",
   "description": "Rendiciones semanales, liquidación al propietario, kilometraje y alertas de service.",
   "lang": "es",
   "start_url": "./",
