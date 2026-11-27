@@ -12,11 +12,18 @@ async function req(method, path, body) {
   } catch {
     throw new Error('Sin conexión a internet. Revisá la conexión e intentá de nuevo.');
   }
-  if (r.status === 401 && !path.startsWith('login') && !path.startsWith('estado') && !path.startsWith('password')) {
+  if (r.status === 401 && !/^(login|estado|password|recuperar|dos-pasos)/.test(path)) {
     window.dispatchEvent(new Event('sesion-vencida'));
   }
   const data = await r.json().catch(() => null);
-  if (!r.ok && r.status !== 404) throw new Error(data?.error || `Error ${r.status}`);
+  if (r.status === 403 && (data?.codigo === 'cambiar_pass' || data?.codigo === 'activar_2fa')) {
+    window.dispatchEvent(new CustomEvent('candado', { detail: data.codigo }));
+  }
+  if (!r.ok && r.status !== 404) {
+    const e = new Error(data?.error || `Error ${r.status}`);
+    Object.assign(e, { status: r.status, datos: data });
+    throw e;
+  }
   if (r.status === 404) return null;
   return data;
 }
@@ -25,6 +32,18 @@ export const api = {
   estado: () => req('GET', 'estado'),
   setup: (d) => req('POST', 'setup', d),
   login: (usuario, password) => req('POST', 'login', { usuario, password }),
+  loginDosPasos: (reto, codigo) => req('POST', 'login/dos-pasos', { reto, codigo }),
+  recuperar: (usuario) => req('POST', 'recuperar', { usuario }),
+  recuperarConfirmar: (usuario, codigo, nueva) => req('POST', 'recuperar/confirmar', { usuario, codigo, nueva }),
+  perfil: (d) => req('PUT', 'perfil', d),
+  dosPasos: () => req('GET', 'dos-pasos'),
+  dosPasosIniciar: (password) => req('POST', 'dos-pasos/iniciar', { password }),
+  dosPasosConfirmar: (codigo) => req('POST', 'dos-pasos/confirmar', { codigo }),
+  dosPasosRespaldo: (password) => req('POST', 'dos-pasos/respaldo', { password }),
+  dosPasosDesactivar: (password, codigo) => req('POST', 'dos-pasos/desactivar', { password, codigo }),
+  sesiones: () => req('GET', 'sesiones'),
+  cerrarOtrasSesiones: () => req('DELETE', 'sesiones'),
+  actividad: (n = 200) => req('GET', 'actividad?n=' + n),
   logout: () => req('POST', 'logout'),
   cambiarPassword: (actual, nueva) => req('POST', 'password', { actual, nueva }),
   usuarios: () => req('GET', 'usuarios'),

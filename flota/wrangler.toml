@@ -4,8 +4,16 @@ compatibility_date = "2025-01-01"
 
 [build]
 command = "node build.mjs"
+watch_dir = "public"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "control-flota"
 database_id = "4295fbc8-53d1-45ec-9ade-05a31e34a299"
+
+# Correo nativo de Cloudflare (recuperar contraseña). Mismo dominio que OMNI.
+[[send_email]]
+name = "EMAIL"
+
+[vars]
+EMAIL_FROM = "avisos@globocreativo.com"

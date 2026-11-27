@@ -5,6 +5,7 @@ import {
 } from './util.js';
 import { datosEjemplo } from './ejemplo.js';
 import { planillaHTML, textoResumen } from './planilla.js';
+import { pdfPlanilla, excelRendicion, excelInforme, pdfInforme, filasRendiciones, cargarLib } from './exportar.js';
 
 const $app = document.getElementById('app');
 const AJUSTES_DEF = {
@@ -45,6 +46,17 @@ const I = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V4h12"/>',
   check: '<path d="M5 12l5 5 9-10"/>',
+  chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  menu: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  pdf: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M9.5 16.5v-4h1.3a1.2 1.2 0 0 1 0 2.4H9.5M14 12.5v4"/>',
+  xls: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M4 15h16M10 4v16"/>',
+  star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>',
+  chevron: '<path d="M9 6l6 6-6 6"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+  image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 8"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
 };
 export const icon = (n, cls = '') =>
   `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${I[n] || ''}</svg>`;
@@ -65,7 +77,7 @@ function toast(msg, tipo = '') {
 function modal({ titulo, cuerpo, botones = [{ texto: 'Cerrar', valor: null }] }) {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
-    d.className = 'modal';
+    d.className = 'modal' + (botones.length > 2 ? ' muchos' : '');
     d.innerHTML = `<form method="dialog">
       <h3>${esc(titulo)}</h3>
       <div class="modal-body">${cuerpo}</div>
@@ -74,6 +86,7 @@ function modal({ titulo, cuerpo, botones = [{ texto: 'Cerrar', valor: null }] })
         .join('')}</div></form>`;
     document.body.appendChild(d);
     d.addEventListener('click', (e) => {
+      if (e.target === d) { d.close(); d.remove(); resolve(null); return; } // tocar afuera = cancelar
       const b = e.target.closest('button[data-i]');
       if (!b) return;
       const btn = botones[+b.dataset.i];
@@ -101,15 +114,19 @@ function header(titulo, { back, acciones = '' } = {}) {
   </header>`;
 }
 
-function nav(activo) {
+// Menú de abajo: SIEMPRE el mismo, en todas las pantallas, pegado al borde.
+const SECCION = { conductores: 'mas', ajustes: 'mas', usuarios: 'mas', seguridad: 'mas', actividad: 'mas', mas: 'mas' };
+function nav() {
+  const raiz = (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0]) || '';
+  const activo = SECCION[raiz] || raiz;
   const items = [
     ['', 'home', 'Inicio'],
     ['vehiculos', 'car', 'Vehículos'],
     ['rendiciones', 'doc', 'Rendiciones'],
-    ...(puedeEditar() ? [['conductores', 'user', 'Conductores']] : []),
-    ['ajustes', 'gear', 'Ajustes'],
+    ['informes', 'chart', 'Informes'],
+    ['mas', 'menu', 'Más'],
   ];
-  return `<nav class="tabbar" style="grid-template-columns:repeat(${items.length},1fr)">${items
+  return `<nav class="tabbar">${items
     .map(([r, ic, t]) => `<a href="#/${r}" class="${activo === r ? 'on' : ''}">${icon(ic)}<span>${t}</span></a>`)
     .join('')}</nav>`;
 }
@@ -117,6 +134,58 @@ function nav(activo) {
 const nombreVeh = (v) => (v ? `${v.marca || ''} ${v.modelo || ''}`.trim() || 'Vehículo' : 'Vehículo eliminado');
 const fotoVeh = (v, cls = '') =>
   v?.foto ? `<img class="${cls}" src="${esc(v.foto)}" alt="">` : `<div class="${cls} foto-vacia">${icon('car')}</div>`;
+
+// ---------------------------------------------------------------- galería de fotos del vehículo
+const fotosDe = (v) => {
+  const arr = [...(v?.fotos || [])];
+  if (v?.foto && !arr.some((f) => f.url === v.foto)) arr.unshift({ url: v.foto });
+  return arr;
+};
+function galeriaHTML(fotos, principal, editable) {
+  return `<div class="galeria">${fotos.map((f, i) => `<button type="button" class="gal-item ${f.url === principal ? 'principal' : ''}" data-gal="${i}">
+      <img src="${esc(f.url)}" alt="" loading="lazy">${f.url === principal ? '<span class="gal-badge">Principal</span>' : ''}</button>`).join('')}
+    ${editable ? `<label class="gal-add">${icon('camera')}<span>Sacar foto</span><input type="file" accept="image/*" capture="environment" data-galadd hidden></label>
+    <label class="gal-add">${icon('image')}<span>Elegir fotos</span><input type="file" accept="image/*" multiple data-galadd hidden></label>` : ''}
+  </div>${editable && !fotos.length ? '<p class="muted small">Todavía no hay fotos. Sacá una o elegí varias del celular: frente, costados, interior, tablero…</p>' : ''}`;
+}
+// Engancha la galería: `estado()` devuelve {fotos, foto}; `guardar(fotos, foto)` persiste y redibuja.
+function bindGaleria(raiz, estado, guardar, editable) {
+  raiz.addEventListener('change', async (e) => {
+    const inp = e.target.closest('[data-galadd]');
+    if (!inp || !inp.files.length) return;
+    const files = [...inp.files];
+    inp.value = '';
+    const { fotos, foto } = estado();
+    let ok = 0;
+    for (const [i, file] of files.entries()) {
+      try {
+        toast(files.length > 1 ? `Subiendo foto ${i + 1} de ${files.length}…` : 'Subiendo foto…');
+        const url = await subir(file, 1600, 0.82);
+        fotos.push({ url, fecha: today(), por: yo.nombre });
+        ok++;
+      } catch (err) { toast(err.message || 'No se pudo subir una foto', 'err'); }
+    }
+    if (ok) { await guardar(fotos, foto || fotos[0].url); toast(ok > 1 ? `${ok} fotos agregadas` : 'Foto agregada', 'ok'); }
+  });
+  raiz.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-gal]');
+    if (!b) return;
+    const { fotos, foto } = estado();
+    const i = +b.dataset.gal;
+    const f = fotos[i];
+    const botones = [{ texto: 'Cerrar', valor: null }];
+    if (editable) {
+      botones.unshift({ texto: 'Eliminar', valor: 'del', clase: 'danger' });
+      if (f.url !== foto) botones.push({ texto: 'Usar como principal', valor: 'ppal' });
+    }
+    const r = await modal({ titulo: `Foto ${i + 1} de ${fotos.length}`, cuerpo: `<img src="${esc(f.url)}" class="foto-grande" alt="">${f.fecha ? `<p class="muted small">Cargada el ${fmtFecha(f.fecha)}${f.por ? ' por ' + esc(f.por) : ''}</p>` : ''}`, botones });
+    if (r === 'ppal') { await guardar(fotos, f.url); toast('Foto principal cambiada', 'ok'); }
+    if (r === 'del' && await confirmar('Eliminar foto', '¿Sacar esta foto del vehículo?', 'Eliminar', 'danger')) {
+      fotos.splice(i, 1);
+      await guardar(fotos, f.url === foto ? fotos[0]?.url || '' : foto);
+    }
+  });
+}
 
 function serviceBar(s, compact = false) {
   if (!s.configurado) return `<p class="muted small">Service no configurado. Cargá el último service y el intervalo en el vehículo.</p>`;
@@ -229,7 +298,7 @@ async function vInicio() {
 
     <h2 class="sec-title">Últimas rendiciones <a href="#/rendiciones" class="link">Ver todas</a></h2>
     ${ultimas.length ? `<div class="list">${ultimas.map((l) => filaLiq(l, vmap[l.vehiculoId])).join('')}</div>` : '<p class="muted">Sin rendiciones aún.</p>'}
-  </main>${nav('')}`;
+  </main>`;
 }
 
 function filaLiq(l, v) {
@@ -256,12 +325,14 @@ async function vVehiculos() {
         <div class="muted small">Tarifa: ${fmtGs(v.tarifaDiaria)} / día · ${fmtKm(v.kmActual)}</div>
       </div></a>`).join('') : '<div class="empty">Sin vehículos.</div>'}
     ${puedeEditar() ? `<a class="btn primary block" href="#/vehiculos/nuevo">${icon('plus')} Agregar vehículo</a>` : ''}
-  </main>${nav('vehiculos')}`;
+  </main>`;
 }
 
+let vehActual = null; // el vehículo que se está mostrando o editando
 async function vVehiculo(id) {
   const v = await db.get('vehiculos', id);
   if (!v) return vNoEncontrado();
+  vehActual = v;
   const { liquidaciones } = await cargar();
   const propias = liquidaciones.filter((l) => l.vehiculoId === id);
   const s = estadoService(v, ajustes.umbralServiceKm);
@@ -275,6 +346,10 @@ async function vVehiculo(id) {
   <main class="page">
     <div class="hero-foto">${fotoVeh(v, 'hero-img')}</div>
     ${puedeEditar() ? `<a class="btn primary block" href="#/rendiciones/nueva?v=${id}">${icon('plus')} Nueva rendición para este vehículo</a>` : ''}
+    <section class="card" id="gal-veh">
+      <h3>${icon('image')} Fotos del vehículo <span class="muted small">(${fotosDe(v).length})</span></h3>
+      ${galeriaHTML(fotosDe(v), v.foto, puedeEditar())}
+    </section>
 
     <section class="card">
       <h3>${icon('wrench')} Service</h3>
@@ -319,10 +394,18 @@ async function vVehiculo(id) {
       ${propias.length ? `<div class="list">${propias.map((l) => filaLiq(l, v)).join('')}</div>` : '<p class="muted">Sin rendiciones.</p>'}
     </section>
     ${v.notas ? `<section class="card"><h3>Notas</h3><p class="pre">${esc(v.notas)}</p></section>` : ''}
-  </main>${nav('vehiculos')}`;
+  </main>`;
 }
 
 function bindVehiculo(id) {
+  const gal = $app.querySelector('#gal-veh');
+  if (gal) {
+    bindGaleria(gal, () => ({ fotos: fotosDe(vehActual), foto: vehActual.foto }), async (fotos, foto) => {
+      const v = { ...(await db.get('vehiculos', id)), fotos, foto };
+      await db.put('vehiculos', v);
+      router();
+    }, puedeEditar());
+  }
   $app.querySelector('[data-act="service"]')?.addEventListener('click', async () => {
     const v = await db.get('vehiculos', id);
     const r = await modal({
@@ -372,6 +455,7 @@ function avisoService(v) {
 async function vVehiculoForm(id) {
   const v = id ? await db.get('vehiculos', id) : null;
   if (id && !v) return vNoEncontrado();
+  vehActual = v;
   const x = v || { propietario: {}, seguro: {}, intervaloServiceKm: 5000, activo: true };
   if (!v) {
     const todos = await db.all('vehiculos');
@@ -383,11 +467,10 @@ async function vVehiculoForm(id) {
   return `${header(v ? 'Editar vehículo' : 'Nuevo vehículo', { back: v ? `#/vehiculos/${id}` : '#/vehiculos' })}
   <main class="page">
   <form id="fveh" class="form">
-    <div class="foto-pick">
-      <div class="foto-prev" id="foto-prev">${fotoVeh(x, 'hero-img')}</div>
-      <label class="btn">${icon('camera')} Elegir foto<input type="file" accept="image/*" id="foto-in" hidden></label>
-      <input type="hidden" name="foto" value="${esc(x.foto || '')}">
-    </div>
+    <fieldset id="gal-form"><legend>Fotos del vehículo</legend>
+      <div id="gal-form-in">${galeriaHTML(fotosDe(x), x.foto, true)}</div>
+      <p class="muted small">La foto <b>principal</b> sale en la planilla. Tocá una foto para elegirla como principal o borrarla.</p>
+    </fieldset>
     <fieldset><legend>Vehículo</legend>
       <div class="grid2">${f('ID interno', 'idInterno', x.idInterno)}${f('Matrícula', 'matricula', x.matricula, 'text', 'required')}</div>
       <div class="grid2">${f('Marca', 'marca', x.marca, 'text', 'required placeholder="Hyundai"')}${f('Modelo', 'modelo', x.modelo, 'text', 'placeholder="Grand i10"')}</div>
@@ -420,16 +503,11 @@ async function vVehiculoForm(id) {
 
 function bindVehiculoForm(id) {
   const form = $app.querySelector('#fveh');
-  $app.querySelector('#foto-in').addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    try {
-      toast('Subiendo foto…');
-      const url = await subir(file, 1000, 0.8);
-      form.foto.value = url;
-      $app.querySelector('#foto-prev').innerHTML = `<img class="hero-img" src="${esc(url)}">`;
-    } catch (err) { toast(err.message, 'err'); }
-  });
+  const gal = { fotos: fotosDe(vehActual), foto: vehActual?.foto || '' };
+  bindGaleria($app.querySelector('#gal-form'), () => gal, async (fotos, foto) => {
+    gal.fotos = fotos; gal.foto = foto;
+    $app.querySelector('#gal-form-in').innerHTML = galeriaHTML(fotos, foto, true);
+  }, true);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(form));
@@ -437,7 +515,8 @@ function bindVehiculoForm(id) {
     const v = {
       ...prev,
       id: id || uid(),
-      foto: fd.foto || '',
+      foto: gal.foto || gal.fotos[0]?.url || '',
+      fotos: gal.fotos,
       idInterno: fd.idInterno.trim(),
       matricula: fd.matricula.trim(),
       marca: fd.marca.trim(),
@@ -476,14 +555,14 @@ function bindVehiculoForm(id) {
 // ---------------------------------------------------------------- Conductores
 async function vConductores() {
   const { conductores, liquidaciones } = await cargar();
-  return `${header('Conductores', { acciones: `<button class="icon-btn" data-act="nuevo" aria-label="Agregar">${icon('plus')}</button>` })}
+  return `${header('Conductores', { back: '#/mas', acciones: `<button class="icon-btn" data-act="nuevo" aria-label="Agregar">${icon('plus')}</button>` })}
   <main class="page">
     ${conductores.length ? `<div class="list">${conductores.map((c) => {
       const n = liquidaciones.filter((l) => (l.conductores || []).some((x) => x.conductorId === c.id)).length;
       return `<button class="row" data-edit="${c.id}"><div><b>${esc(c.nombre)}</b><div class="muted small">C.I. ${esc(c.ci || '—')}${c.telefono ? ' · ' + esc(c.telefono) : ''}</div></div><div class="muted small">${n} rendición(es)</div></button>`;
     }).join('')}</div>` : '<div class="empty">Sin conductores cargados.</div>'}
     <button class="btn primary block" data-act="nuevo">${icon('plus')} Agregar conductor</button>
-  </main>${nav('conductores')}`;
+  </main>`;
 }
 
 async function editarConductor(id) {
@@ -540,7 +619,128 @@ async function vRendiciones(query) {
     <div class="kpis"><div class="kpi"><span>Rendiciones</span><b>${lista.length}</b></div><div class="kpi"><span>Total transferido</span><b>${fmtGs(total)}</b></div></div>
     ${lista.length ? `<div class="list">${lista.map((l) => filaLiq(l, vmap[l.vehiculoId])).join('')}</div>` : '<div class="empty">No hay rendiciones.</div>'}
     ${puedeEditar() ? `<a class="btn primary block big" href="#/rendiciones/nueva${filtro ? '?v=' + filtro : ''}">${icon('plus')} Nueva rendición</a>` : ''}
-  </main>${nav('rendiciones')}`;
+  </main>`;
+}
+
+// ---------------------------------------------------------------- Informes
+function rangoPreset(k) {
+  const h = new Date();
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const ini = (y, m) => new Date(y, m, 1), fin = (y, m) => new Date(y, m + 1, 0);
+  const y = h.getFullYear(), m = h.getMonth();
+  if (k === 'mes') return [iso(ini(y, m)), iso(fin(y, m))];
+  if (k === 'anterior') return [iso(ini(y, m - 1)), iso(fin(y, m - 1))];
+  if (k === 'trimestre') return [iso(ini(y, m - 2)), iso(fin(y, m))];
+  if (k === 'anio') return [`${y}-01-01`, `${y}-12-31`];
+  return ['', ''];
+}
+function filtrosInforme(q) {
+  const [d0, h0] = rangoPreset('mes');
+  return { v: q.get('v') || '', p: q.get('p') || '', d: q.has('d') ? q.get('d') : d0, h: q.has('h') ? q.get('h') : h0, e: q.get('e') || '' };
+}
+function aplicarFiltros(liqs, vmap, f) {
+  return liqs.filter((l) => {
+    if (f.v && l.vehiculoId !== f.v) return false;
+    if (f.p && (vmap[l.vehiculoId]?.propietario?.nombre || l.veh?.propietario || '') !== f.p) return false;
+    if (f.d && (l.hasta || '') < f.d) return false;
+    if (f.h && (l.hasta || '') > f.h) return false;
+    if (f.e && l.estado !== f.e) return false;
+    return true;
+  });
+}
+function textoFiltros(f, vmap) {
+  const partes = [];
+  partes.push(f.d || f.h ? `Período: ${f.d ? fmtFecha(f.d) : 'inicio'} al ${f.h ? fmtFecha(f.h) : 'hoy'}` : 'Todas las fechas');
+  partes.push(f.v ? `Vehículo: ${nombreVeh(vmap[f.v])} ${vmap[f.v]?.matricula || ''}` : 'Todos los vehículos');
+  if (f.p) partes.push(`Propietario: ${f.p}`);
+  if (f.e) partes.push(f.e === 'definitiva' ? 'Solo definitivas' : 'Solo borradores');
+  return partes.join(' · ');
+}
+
+async function vInformes(q) {
+  const { vehiculos, liquidaciones } = await cargar();
+  const vmap = Object.fromEntries(vehiculos.map((v) => [v.id, v]));
+  const f = filtrosInforme(q);
+  const lista = aplicarFiltros(liquidaciones, vmap, f);
+  const filas = filasRendiciones(lista, vmap);
+  const tot = (k) => filas.reduce((a, x) => a + (Number(x[k]) || 0), 0);
+  const propietarios = [...new Set(vehiculos.map((v) => v.propietario?.nombre).filter(Boolean))].sort();
+  const porVeh = {};
+  for (const x of filas) {
+    const k = x.l.vehiculoId;
+    const r = (porVeh[k] ||= { v: vmap[k], nombre: x.vehiculo, matricula: x.matricula, n: 0, total: 0, egresos: 0, dias: 0, km: 0 });
+    r.n++; r.total += x.total; r.egresos += x.egresos + x.descuentos; r.dias += x.dias; r.km += x.recorrido;
+  }
+  const egresosCat = {};
+  for (const l of lista) for (const e of l.egresos || []) egresosCat[e.categoria || 'Otros'] = (egresosCat[e.categoria || 'Otros'] || 0) + (Number(e.importe) || 0);
+  const maxCat = Math.max(1, ...Object.values(egresosCat));
+  const chip = (k, t) => { const [a, b] = rangoPreset(k); return `<button type="button" class="chip-btn ${f.d === a && f.h === b ? 'on' : ''}" data-preset="${k}">${t}</button>`; };
+
+  return `${header('Informes')}
+  <main class="page">
+    <form id="finforme" class="card filtros">
+      <div class="chips-row">${chip('mes', 'Este mes')}${chip('anterior', 'Mes pasado')}${chip('trimestre', '3 meses')}${chip('anio', 'Este año')}${chip('todo', 'Todo')}</div>
+      <div class="grid2"><label class="f">Desde<input type="date" name="d" value="${esc(f.d)}"></label><label class="f">Hasta<input type="date" name="h" value="${esc(f.h)}"></label></div>
+      <label class="f">Vehículo<select name="v"><option value="">Todos</option>${vehiculos.map((v) => `<option value="${v.id}" ${v.id === f.v ? 'selected' : ''}>${esc(nombreVeh(v))} · ${esc(v.matricula || '')}</option>`).join('')}</select></label>
+      <div class="grid2">
+        ${yo.rol !== 'propietario' ? `<label class="f">Propietario<select name="p"><option value="">Todos</option>${propietarios.map((x) => `<option ${x === f.p ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>` : ''}
+        <label class="f">Estado<select name="e"><option value="">Todas</option><option value="definitiva" ${f.e === 'definitiva' ? 'selected' : ''}>Definitivas</option><option value="borrador" ${f.e === 'borrador' ? 'selected' : ''}>Borradores</option></select></label>
+      </div>
+    </form>
+
+    <div class="descargas">
+      <button class="btn primary" data-act="inf-pdf" ${filas.length ? '' : 'disabled'}>${icon('pdf')} Descargar PDF</button>
+      <button class="btn verde" data-act="inf-xls" ${filas.length ? '' : 'disabled'}>${icon('xls')} Descargar Excel</button>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><span>Rendiciones</span><b>${filas.length}</b></div>
+      <div class="kpi"><span>Días operativos</span><b>${fmtNum(tot('dias'))}</b></div>
+      <div class="kpi"><span>Renta bruta</span><b>${fmtGs(tot('renta'))}</b></div>
+      <div class="kpi"><span>Egresos + desc.</span><b class="rojo">${fmtGs(tot('egresos') + tot('descuentos'))}</b></div>
+      <div class="kpi ancho verde"><span>Total transferido a propietarios</span><b>${fmtGs(tot('total'))}</b></div>
+    </div>
+
+    ${Object.keys(porVeh).length ? `<h2 class="sec-title">Por vehículo</h2>
+    <div class="list">${Object.values(porVeh).map((r) => `<a class="row" href="#/informes?${new URLSearchParams({ ...f, v: r.v?.id || '' })}">
+      <div><b>${esc(r.nombre)}</b> <span class="chip">${esc(r.matricula)}</span><div class="muted small">${r.n} rendición(es) · ${r.dias} días · ${fmtKm(r.km)}</div>${r.egresos ? `<div class="small rojo">Egresos: ${fmtGs(r.egresos)}</div>` : ''}</div>
+      <div class="row-amount">${fmtGs(r.total)}</div></a>`).join('')}</div>` : ''}
+
+    ${Object.keys(egresosCat).length ? `<h2 class="sec-title">Egresos por categoría</h2>
+    <div class="card barras">${Object.entries(egresosCat).sort((a, b) => b[1] - a[1]).map(([c, n]) => `<div class="barra"><div class="barra-top"><span>${esc(c)}</span><b>${fmtGs(n)}</b></div><div class="bar"><i style="width:${(n / maxCat) * 100}%"></i></div></div>`).join('')}</div>` : ''}
+
+    <h2 class="sec-title">Detalle</h2>
+    ${lista.length ? `<div class="list">${lista.map((l) => filaLiq(l, vmap[l.vehiculoId])).join('')}</div>` : '<div class="empty">No hay rendiciones con estos filtros.</div>'}
+  </main>`;
+}
+
+function bindInformes(q) {
+  const form = $app.querySelector('#finforme');
+  const ir = (f) => { location.hash = '#/informes?' + new URLSearchParams(f); };
+  const actual = () => Object.fromEntries(new FormData(form));
+  form.addEventListener('change', () => ir({ ...filtrosInforme(q), ...actual() }));
+  form.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
+    const [d, h] = rangoPreset(b.dataset.preset);
+    ir({ ...actual(), d, h });
+  }));
+  const generar = async (btn, fn) => {
+    if (btn.disabled) return;
+    const antes = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin"></span> Armando…';
+    try {
+      const { vehiculos, liquidaciones } = await cargar();
+      const vmap = Object.fromEntries(vehiculos.map((v) => [v.id, v]));
+      const f = filtrosInforme(q);
+      const filas = filasRendiciones(aplicarFiltros(liquidaciones, vmap, f), vmap);
+      const titulo = `Informe de rendiciones ${f.d ? fmtFecha(f.d).replace(/\//g, '-') : ''}${f.h ? ' al ' + fmtFecha(f.h).replace(/\//g, '-') : ''}`.trim();
+      await fn({ titulo, subtitulo: textoFiltros(f, vmap), empresa: ajustes.empresa, filas });
+    } catch (err) { toast(err.message || 'No se pudo generar', 'err'); }
+    btn.disabled = false;
+    btn.innerHTML = antes;
+  };
+  $app.querySelector('[data-act="inf-pdf"]')?.addEventListener('click', (e) => generar(e.currentTarget, pdfInforme));
+  $app.querySelector('[data-act="inf-xls"]')?.addEventListener('click', (e) => generar(e.currentTarget, excelInforme));
 }
 
 // ---------------------------------------------------------------- Rendición (vista planilla)
@@ -551,11 +751,13 @@ async function vRendicion(id) {
   const tocar = puedeTocarLiq(l);
   return `${header(l.numero || 'Rendición', { back: '#/rendiciones', acciones: tocar ? `<a class="icon-btn" href="#/rendiciones/${id}/editar" aria-label="Editar">${icon('edit')}</a>` : '' })}
   <main class="page page-planilla">
-    <div class="btn-row no-print sticky-actions">
-      <button class="btn" data-act="compartir">${icon('share')} Compartir</button>
-      <button class="btn" data-act="imprimir">${icon('print')} PDF / Imprimir</button>
-      ${puedeEditar() ? `<button class="btn" data-act="siguiente">${icon('copy')} Siguiente período</button>` : ''}
+    <div class="acciones-grid no-print">
+      <button class="accion" data-act="pdf">${icon('pdf')}<span>PDF</span></button>
+      <button class="accion" data-act="excel">${icon('xls')}<span>Excel</span></button>
+      <button class="accion" data-act="compartir">${icon('share')}<span>WhatsApp</span></button>
+      <button class="accion" data-act="imprimir">${icon('print')}<span>Imprimir</span></button>
     </div>
+    ${puedeEditar() ? `<button class="btn block no-print" data-act="siguiente">${icon('copy')} Armar el siguiente período</button>` : ''}
     ${l.estado !== 'definitiva' && puedeEditar() ? `<button class="btn primary block no-print" data-act="definitiva">${icon('check')} Marcar como definitiva</button>` : ''}
     ${planillaHTML(l, v, ajustes)}
     ${l.actualizadoPor ? `<p class="muted small no-print">Última modificación: ${esc(l.actualizadoPor)} · ${new Date(l.actualizado).toLocaleString('es-PY')}</p>` : ''}
@@ -566,6 +768,26 @@ async function vRendicion(id) {
 function bindRendicion(id) {
   const on = (act, fn) => $app.querySelector(`[data-act="${act}"]`)?.addEventListener('click', fn);
   on('imprimir', () => window.print());
+  const conEspera = (act, txt, fn) => on(act, async (e) => {
+    const b = e.currentTarget;
+    if (b.disabled) return;
+    b.disabled = true;
+    const antes = b.innerHTML;
+    b.innerHTML = `<span class="spin"></span><span>${txt}</span>`;
+    try { await fn(); } catch (err) { toast(err.message || 'No se pudo generar el archivo', 'err'); }
+    b.disabled = false;
+    b.innerHTML = antes;
+  });
+  conEspera('pdf', 'Armando…', async () => {
+    const l = await db.get('liquidaciones', id);
+    const v = await db.get('vehiculos', l.vehiculoId);
+    await pdfPlanilla(planillaHTML(l, v, ajustes), `${l.numero || 'rendicion'}`);
+  });
+  conEspera('excel', 'Armando…', async () => {
+    const l = await db.get('liquidaciones', id);
+    const v = await db.get('vehiculos', l.vehiculoId);
+    await excelRendicion(l, v, ajustes);
+  });
   on('compartir', async () => {
     const l = await db.get('liquidaciones', id);
     const v = await db.get('vehiculos', l.vehiculoId);
@@ -1099,15 +1321,20 @@ async function vAjustes() {
     const { vehiculos, conductores, liquidaciones } = await cargar();
     hayEjemplo = [...vehiculos, ...conductores, ...liquidaciones].some((x) => x.ejemplo);
   }
-  return `${header('Ajustes')}
+  const item = (href, ic, t, sub, extra = '') => `<a class="menu-item" href="${href}">${icon(ic)}<div><b>${t}</b><span>${sub}</span></div>${extra}${icon('chevron', 'flecha')}</a>`;
+  return `${header('Más')}
   <main class="page">
-  <section class="card">
-    <h3>${icon('user')} Mi cuenta</h3>
-    <div class="kvs"><div class="kv"><span>Nombre</span><b>${esc(yo.nombre)}</b></div><div class="kv"><span>Usuario</span><b>${esc(yo.usuario)}</b></div><div class="kv"><span>Rol</span><b>${ROLES[yo.rol]}</b></div></div>
-    <div class="btn-row"><button class="btn" data-act="pass">Cambiar contraseña</button><button class="btn danger" data-act="salir">Cerrar sesión</button></div>
+  <section class="card cuenta">
+    <div class="avatar">${esc((yo.nombre || '?').trim().charAt(0).toUpperCase())}</div>
+    <div><b>${esc(yo.nombre)}</b><div class="muted small">@${esc(yo.usuario)} · ${ROLES[yo.rol]}</div>${yo.email ? `<div class="muted small">${esc(yo.email)}</div>` : ''}</div>
   </section>
-  ${esAdmin() ? `<a class="card row-link" href="#/usuarios">${icon('user')} <div><b>Usuarios y permisos</b><div class="muted small">Crear accesos para operadores y propietarios</div></div></a>
-  <form id="fajustes" class="form">
+  <div class="menu-lista">
+    ${item('#/seguridad', 'lock', 'Seguridad', 'Contraseña, verificación en dos pasos y sesiones', yo.dosPasos ? '<span class="chip verde">2 pasos ✓</span>' : '<span class="chip naranja">Sin 2 pasos</span>')}
+    ${puedeEditar() ? item('#/conductores', 'user', 'Conductores', 'Choferes que rinden los vehículos') : ''}
+    ${esAdmin() ? item('#/usuarios', 'user', 'Usuarios y permisos', 'Crear, editar o borrar accesos') : ''}
+    ${esAdmin() ? item('#/actividad', 'list', 'Registro de actividad', 'Quién entró y qué cambió') : ''}
+  </div>
+  ${esAdmin() ? `<form id="fajustes" class="form">
     <fieldset><legend>Empresa (encabezado de la planilla)</legend>
       <label class="f">Nombre<input name="empresa" value="${esc(ajustes.empresa)}"></label>
       <label class="f">Título<input name="subtitulo" value="${esc(ajustes.subtitulo)}"></label>
@@ -1119,6 +1346,10 @@ async function vAjustes() {
       <label class="f">Período por defecto de las rendiciones
         <select name="periodo"><option value="7" ${+ajustes.periodo === 7 ? 'selected' : ''}>Semanal (7 días)</option><option value="15" ${+ajustes.periodo === 15 ? 'selected' : ''}>Quincenal</option></select>
       </label>
+    </fieldset>
+    <fieldset><legend>Seguridad de todos los usuarios</legend>
+      <label class="check"><input type="checkbox" name="exigir2fa" ${ajustes.exigir2fa ? 'checked' : ''}> Exigir verificación en dos pasos a todos</label>
+      <p class="muted small">Quien no la tenga activada va a tener que activarla al entrar antes de poder usar la app.</p>
       <button type="submit" class="btn primary block">Guardar ajustes</button>
     </fieldset>
   </form>` : ''}
@@ -1142,8 +1373,9 @@ async function vAjustes() {
       ? '<p class="small muted">Está cargado el ejemplo (Hyundai Grand i10, LQ-2026-10-142). Cuando ya no lo necesiten, borralo.</p><button class="btn danger" data-act="borrar-ejemplo">Borrar datos de ejemplo</button>'
       : '<p class="small muted">Podés volver a cargar la planilla de muestra para ver cómo se completa.</p><button class="btn" data-act="cargar-ejemplo">Cargar planilla de muestra</button>'}
   </section>` : ''}
-  <p class="center muted small">Control de Flota · v2.0</p>
-  </main>${nav('ajustes')}`;
+  <button class="btn danger block" data-act="salir">Cerrar sesión</button>
+  <p class="center muted small">Control de Flota · v3.0</p>
+  </main>`;
 }
 
 function bindAjustes() {
@@ -1151,7 +1383,11 @@ function bindAjustes() {
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const fd = Object.fromEntries(new FormData(form));
-    ajustes = { ...ajustes, ...fd, umbralServiceKm: parseNum(fd.umbralServiceKm), diasAvisoSeguro: parseNum(fd.diasAvisoSeguro), periodo: parseNum(fd.periodo) };
+    if (!!fd.exigir2fa && !ajustes.exigir2fa && !yo.dosPasos) {
+      toast('Primero activá la verificación en dos pasos en tu propio usuario (Más → Seguridad).', 'err');
+      return;
+    }
+    ajustes = { ...ajustes, ...fd, exigir2fa: !!fd.exigir2fa, umbralServiceKm: parseNum(fd.umbralServiceKm), diasAvisoSeguro: parseNum(fd.diasAvisoSeguro), periodo: parseNum(fd.periodo) };
     try { await db.put('ajustes', ajustes); toast('Ajustes guardados', 'ok'); } catch (err) { toast(err.message, 'err'); }
   });
   const on = (act, fn) => $app.querySelector(`[data-act="${act}"]`)?.addEventListener('click', fn);
@@ -1163,16 +1399,7 @@ function bindAjustes() {
     location.hash = '#/';
     pantallaLogin();
   });
-  on('pass', async () => {
-    const r = await modal({
-      titulo: 'Cambiar contraseña',
-      cuerpo: `<label class="f">Contraseña actual<input type="password" id="p-a" autocomplete="current-password"></label>
-               <label class="f">Nueva contraseña (mínimo 6)<input type="password" id="p-n" autocomplete="new-password"></label>`,
-      botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Guardar', valor: (d) => ({ a: d.querySelector('#p-a').value, n: d.querySelector('#p-n').value }) }],
-    });
-    if (!r) return;
-    try { await api.cambiarPassword(r.a, r.n); toast('Contraseña actualizada', 'ok'); } catch (err) { toast(err.message, 'err'); }
-  });
+
   on('exportar', async () => {
     try {
       toast('Preparando respaldo…');
@@ -1217,70 +1444,247 @@ function bindAjustes() {
   });
 }
 
+// ---------------------------------------------------------------- Seguridad (igual que OMNI)
+const campoPass = (id, label, ac = 'current-password', extra = '') =>
+  `<label class="f">${label}<span class="pass-wrap"><input type="password" id="${id}" autocomplete="${ac}" autocapitalize="none" spellcheck="false" ${extra}><button type="button" class="ver-pass" data-ver-pass aria-label="Mostrar">${icon('eye')}</button></span></label>`;
+const REGLAS_PASS = '<p class="muted small">Mínimo 10 caracteres. Que no sea fácil de adivinar (nada de 12345678, «password» ni tu usuario).</p>';
+export function generarPass() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ', a = 'abcdefghijkmnopqrstuvwxyz', n = '23456789';
+  const r = (s) => s[crypto.getRandomValues(new Uint32Array(1))[0] % s.length];
+  return `${r(A)}${r(a)}${r(a)}${r(a)}${r(a)}-${r(n)}${r(n)}${r(n)}${r(n)}-${r(A)}${r(a)}${r(a)}`;
+}
+
+async function cambiarPassModal(forzado = false) {
+  const r = await modal({
+    titulo: forzado ? 'Elegí tu contraseña' : 'Cambiar contraseña',
+    cuerpo: `${forzado ? '<p class="small">Entraste con una contraseña provisoria. Elegí una propia para seguir.</p>' : ''}
+      ${campoPass('p-a', forzado ? 'Contraseña provisoria' : 'Contraseña actual')}
+      ${campoPass('p-n', 'Nueva contraseña', 'new-password')}
+      ${campoPass('p-n2', 'Repetí la nueva', 'new-password')}${REGLAS_PASS}`,
+    botones: [{ texto: 'Cancelar', valor: null }, {
+      texto: 'Guardar', valor: (d) => {
+        const a = d.querySelector('#p-a').value, n = d.querySelector('#p-n').value, n2 = d.querySelector('#p-n2').value;
+        if (n !== n2) { toast('Las dos contraseñas nuevas no coinciden', 'err'); return undefined; }
+        return { a, n };
+      },
+    }],
+  });
+  if (!r) return false;
+  try { await api.cambiarPassword(r.a, r.n); toast('Contraseña actualizada. Se cerraron tus otras sesiones.', 'ok'); return true; }
+  catch (err) { toast(err.message, 'err'); return cambiarPassModal(forzado); }
+}
+
+async function qrSVG(texto) {
+  try {
+    await cargarLib('qr');
+    const q = window.qrcode(0, 'M');
+    q.addData(texto);
+    q.make();
+    return q.createSvgTag({ cellSize: 5, margin: 2, scalable: true });
+  } catch { return ''; }
+}
+
+function mostrarRespaldo(codigos) {
+  const txt = codigos.join('\n');
+  return modal({
+    titulo: 'Códigos de respaldo',
+    cuerpo: `<p class="small">Guardalos en un lugar seguro (foto, nota, papel). Si perdés el celular, cada código sirve <b>una sola vez</b> para entrar en lugar del código de la app.</p>
+      <div class="codigos">${codigos.map((c) => `<code>${esc(c)}</code>`).join('')}</div>
+      <button type="button" class="btn block" data-copiar="${esc(txt)}">${icon('copy')} Copiar los códigos</button>
+      <p class="muted small">No se vuelven a mostrar. Si los perdés, podés generar nuevos desde Seguridad.</p>`,
+    botones: [{ texto: 'Ya los guardé', valor: true }],
+  });
+}
+
+async function activarDosPasos() {
+  const pass = await modal({
+    titulo: 'Verificación en dos pasos',
+    cuerpo: `<p class="small">Además de la contraseña, al entrar te va a pedir un código de 6 números que genera una app en tu celular (Google Authenticator, Microsoft Authenticator o el llavero del iPhone). Así, aunque alguien sepa tu contraseña, no puede entrar.</p>
+      ${campoPass('a-p', 'Para empezar, escribí tu contraseña')}`,
+    botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Continuar', valor: (d) => d.querySelector('#a-p').value || undefined }],
+  });
+  if (!pass) return false;
+  let ini;
+  try { ini = await api.dosPasosIniciar(pass); } catch (err) { toast(err.message, 'err'); return false; }
+  const clave = ini.secret.replace(/(.{4})/g, '$1 ').trim();
+  const qr = await qrSVG(ini.uri);
+  for (;;) {
+    const codigo = await modal({
+      titulo: 'Vinculá tu app autenticadora',
+      cuerpo: `<ol class="pasos">
+          <li>Instalá <b>Google Authenticator</b> o <b>Microsoft Authenticator</b> (gratis) si no la tenés.</li>
+          <li>En este celular tocá <b>Abrir en la app</b>. Desde otro equipo, escaneá el código QR.</li>
+          <li>Escribí acá el código de 6 números que aparece.</li>
+        </ol>
+        <a class="btn primary block" href="${esc(ini.uri)}">${icon('lock')} Abrir en la app autenticadora</a>
+        ${qr ? `<div class="qr">${qr}</div>` : ''}
+        <p class="muted small center">¿No abre? Agregá una cuenta a mano con esta clave:</p>
+        <div class="clave"><code>${esc(clave)}</code><button type="button" class="icon-btn sm" data-copiar="${esc(ini.secret)}" aria-label="Copiar">${icon('copy')}</button></div>
+        <label class="f">Código de 6 números<input id="a-c" inputmode="numeric" autocomplete="one-time-code" maxlength="7" class="codigo-in" placeholder="000000"></label>`,
+      botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Activar', valor: (d) => d.querySelector('#a-c').value.replace(/\D/g, '') || undefined }],
+    });
+    if (!codigo) return false;
+    try {
+      const r = await api.dosPasosConfirmar(codigo);
+      yo.dosPasos = true;
+      await mostrarRespaldo(r.codigos);
+      toast('Verificación en dos pasos activada', 'ok');
+      return true;
+    } catch (err) { toast(err.message, 'err'); }
+  }
+}
+
+async function vSeguridad() {
+  const [dp, sesiones] = await Promise.all([api.dosPasos(), api.sesiones()]);
+  yo.dosPasos = dp.activo;
+  const fh = (iso) => (iso ? new Date(iso).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+  return `${header('Seguridad', { back: '#/mas' })}
+  <main class="page">
+    <section class="card">
+      <h3>${icon('lock')} Verificación en dos pasos</h3>
+      ${dp.activo
+        ? `<p class="estado-ok">${icon('check')} Activada. Al entrar se pide el código de tu app autenticadora.</p>
+           <p class="muted small">Te quedan <b>${dp.respaldoRestantes}</b> códigos de respaldo sin usar.</p>
+           <div class="btn-row"><button class="btn" data-act="respaldo">Nuevos códigos de respaldo</button><button class="btn danger" data-act="desactivar">Desactivar</button></div>`
+        : `<p class="estado-mal">${icon('alert')} Desactivada. Tu cuenta está protegida solo con la contraseña.</p>
+           <p class="muted small">Recomendado sobre todo para el administrador: aunque alguien consiga tu contraseña, no puede entrar sin tu celular.</p>
+           <button class="btn primary block" data-act="activar">${icon('lock')} Activar verificación en dos pasos</button>`}
+    </section>
+    <section class="card">
+      <h3>${icon('lock')} Contraseña</h3>
+      <p class="muted small">Al cambiarla se cierran tus sesiones en los otros equipos.</p>
+      <button class="btn block" data-act="pass">Cambiar contraseña</button>
+    </section>
+    <section class="card">
+      <h3>${icon('user')} Correo para recuperar el acceso</h3>
+      <p class="small">${yo.email ? `<b>${esc(yo.email)}</b>` : '<span class="estado-mal">Sin correo cargado: si olvidás la contraseña, solo el administrador te la puede reiniciar.</span>'}</p>
+      <button class="btn block" data-act="email">${yo.email ? 'Cambiar correo' : 'Cargar correo'}</button>
+    </section>
+    <section class="card">
+      <h3>${icon('list')} Sesiones abiertas (${sesiones.length})</h3>
+      <div class="list">${sesiones.map((x) => `<div class="row"><div><b>${esc(x.dispositivo)}</b>${x.actual ? ' <span class="chip verde">Este equipo</span>' : ''}<div class="muted small">Desde ${fh(x.creado)}${x.ip ? ' · IP ' + esc(x.ip) : ''}</div></div></div>`).join('')}</div>
+      ${sesiones.length > 1 ? '<button class="btn danger block" data-act="cerrar-otras">Cerrar las demás sesiones</button>' : '<p class="muted small">Solo estás conectado en este equipo.</p>'}
+    </section>
+    <div class="hint">${icon('shield')}<div>Después de <b>5 intentos fallidos</b> el usuario se bloquea 15 minutos. Todo ingreso y cambio queda en el registro de actividad.</div></div>
+  </main>`;
+}
+
+function bindSeguridad() {
+  const on = (act, fn) => $app.querySelector(`[data-act="${act}"]`)?.addEventListener('click', fn);
+  on('activar', async () => { if (await activarDosPasos()) router(); });
+  on('pass', () => cambiarPassModal());
+  on('respaldo', async () => {
+    const p = await modal({ titulo: 'Nuevos códigos de respaldo', cuerpo: `<p class="small">Los códigos anteriores dejan de servir.</p>${campoPass('r-p', 'Tu contraseña')}`, botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Generar', valor: (d) => d.querySelector('#r-p').value || undefined }] });
+    if (!p) return;
+    try { const r = await api.dosPasosRespaldo(p); await mostrarRespaldo(r.codigos); router(); } catch (err) { toast(err.message, 'err'); }
+  });
+  on('desactivar', async () => {
+    const r = await modal({ titulo: 'Desactivar dos pasos', cuerpo: `<p class="small">Tu cuenta va a quedar protegida solo con la contraseña.</p>${campoPass('d-p', 'Tu contraseña')}<label class="f">Código de la app (o uno de respaldo)<input id="d-c" inputmode="numeric" autocomplete="one-time-code" class="codigo-in"></label>`, botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Desactivar', clase: 'danger', valor: (d) => ({ p: d.querySelector('#d-p').value, c: d.querySelector('#d-c').value }) }] });
+    if (!r) return;
+    try { await api.dosPasosDesactivar(r.p, r.c); yo.dosPasos = false; toast('Verificación en dos pasos desactivada'); router(); } catch (err) { toast(err.message, 'err'); }
+  });
+  on('email', async () => {
+    const email = await modal({ titulo: 'Correo para recuperar', cuerpo: `<label class="f">Correo<input id="e-m" type="email" inputmode="email" autocapitalize="none" value="${esc(yo.email || '')}"></label><p class="muted small">Si olvidás la contraseña, te llega ahí un código para crear una nueva.</p>`, botones: [{ texto: 'Cancelar', valor: null }, { texto: 'Guardar', valor: (d) => d.querySelector('#e-m').value.trim() }] });
+    if (email == null) return;
+    try { await api.perfil({ email }); yo.email = email.toLowerCase(); toast('Correo guardado', 'ok'); router(); } catch (err) { toast(err.message, 'err'); }
+  });
+  on('cerrar-otras', async () => {
+    if (!(await confirmar('Cerrar las demás sesiones', 'Se va a cerrar tu cuenta en todos los otros celulares y computadoras. Este queda abierto.', 'Cerrar sesiones', 'danger'))) return;
+    try { await api.cerrarOtrasSesiones(); toast('Listo: solo quedó abierto este equipo', 'ok'); router(); } catch (err) { toast(err.message, 'err'); }
+  });
+}
+
+async function vActividad() {
+  const filas = await api.actividad(300);
+  const fh = (iso) => new Date(iso).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' });
+  const tipo = (a) => (/fallido/i.test(a) ? 'mal' : /Ingreso|Configuración/.test(a) ? 'in' : /Elimin/.test(a) ? 'del' : /dos pasos|contraseña|Recuper|sesiones/i.test(a) ? 'seg' : '');
+  return `${header('Actividad', { back: '#/mas' })}
+  <main class="page">
+    <p class="muted small">Los últimos ${filas.length} movimientos: ingresos, intentos fallidos, cambios de seguridad y de datos.</p>
+    <div class="list actividad">${filas.map((x) => `<div class="row act ${tipo(x.accion)}"><div><b>${esc(x.accion)}</b>${x.detalle ? `<div class="small">${esc(x.detalle)}</div>` : ''}<div class="muted small">${esc(x.usuario || '—')} · ${fh(x.fecha)}${x.ip ? ' · ' + esc(x.ip) : ''}</div></div></div>`).join('') || '<div class="empty">Sin movimientos.</div>'}</div>
+  </main>`;
+}
+
 // ---------------------------------------------------------------- Usuarios (solo admin)
 async function vUsuarios() {
   const usuarios = await api.usuarios();
   const vehiculos = await db.all('vehiculos');
   const vmap = Object.fromEntries(vehiculos.map((v) => [v.id, v]));
-  return `${header('Usuarios', { back: '#/ajustes', acciones: `<button class="icon-btn" data-act="nuevo" aria-label="Agregar">${icon('plus')}</button>` })}
+  const fh = (iso) => (iso ? new Date(iso).toLocaleString('es-PY', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca');
+  return `${header('Usuarios', { back: '#/mas', acciones: `<button class="icon-btn" data-act="nuevo" aria-label="Agregar">${icon('plus')}</button>` })}
   <main class="page">
-    <div class="hint">${icon('user')}<div><b>Administrador:</b> todo. <b>Operador/a:</b> carga vehículos, conductores y rendiciones; las definitivas solo las cambia el administrador. <b>Propietario:</b> solo ve sus vehículos y rendiciones.</div></div>
-    <div class="list">${usuarios.map((u) => `<button class="row" data-edit="${u.id}">
-      <div><b>${esc(u.nombre)}</b> ${u.activo ? '' : '<span class="badge borrador">Desactivado</span>'}
-        <div class="muted small">@${esc(u.usuario)} · ${ROLES[u.rol]}</div>
-        ${u.rol === 'propietario' ? `<div class="muted small">Ve: ${u.vehiculos.map((id) => esc(vmap[id] ? `${nombreVeh(vmap[id])} ${vmap[id].matricula || ''}` : '—')).join(', ') || 'ningún vehículo'}</div>` : ''}
-      </div>${u.id === yo.id ? '<span class="chip">Vos</span>' : ''}</button>`).join('')}</div>
     <button class="btn primary block" data-act="nuevo">${icon('plus')} Crear usuario</button>
-  </main>${nav('ajustes')}`;
+    <div class="list">${usuarios.map((u) => `<button class="row" data-edit="${u.id}">
+      <div><b>${esc(u.nombre)}</b> ${u.id === yo.id ? '<span class="chip">Vos</span>' : ''} ${u.activo ? '' : '<span class="badge borrador">Desactivado</span>'}
+        <div class="muted small">@${esc(u.usuario)} · ${ROLES[u.rol]}${u.email ? ' · ' + esc(u.email) : ''}</div>
+        ${u.rol === 'propietario' ? `<div class="muted small">Ve: ${u.vehiculos.map((id) => esc(vmap[id] ? `${nombreVeh(vmap[id])} ${vmap[id].matricula || ''}` : '—')).join(', ') || 'ningún vehículo'}</div>` : ''}
+        <div class="tags">${u.dosPasos ? '<span class="chip verde">2 pasos ✓</span>' : '<span class="chip naranja">Sin 2 pasos</span>'}${u.debeCambiarPass ? '<span class="chip gris">Contraseña provisoria</span>' : ''}<span class="muted small">Último ingreso: ${fh(u.ultimoIngreso)}</span></div>
+      </div>${icon('chevron', 'flecha')}</button>`).join('')}</div>
+    <div class="hint">${icon('user')}<div><b>Administrador:</b> todo. <b>Operador/a:</b> carga vehículos, conductores y rendiciones; las definitivas solo las cambia el administrador. <b>Propietario:</b> solo ve sus vehículos y rendiciones.</div></div>
+  </main>`;
 }
 
-async function editarUsuario(u) {
+async function editarUsuario(u, borrador = null) {
   const vehiculos = await db.all('vehiculos');
   const nuevo = !u;
-  u = u || { usuario: '', nombre: '', rol: 'operador', vehiculos: [], activo: true };
+  u = u || { usuario: '', nombre: '', email: '', rol: 'operador', vehiculos: [], activo: true, ...(borrador || {}) };
+  const esYo = u.id === yo.id;
   const botones = [{ texto: 'Cancelar', valor: null }];
-  if (!nuevo && u.id !== yo.id) botones.push({ texto: 'Eliminar', valor: 'eliminar', clase: 'danger' });
+  if (!nuevo && !esYo) botones.push({ texto: 'Eliminar usuario', valor: 'eliminar', clase: 'danger' });
   botones.push({
-    texto: 'Guardar',
+    texto: nuevo ? 'Crear usuario' : 'Guardar',
     valor: (d) => {
-      const q = (s) => d.querySelector(s);
+      const q = (x) => d.querySelector(x);
       const r = {
-        usuario: q('#u-usuario').value.trim(), nombre: q('#u-nombre').value.trim(), rol: q('#u-rol').value,
-        password: q('#u-pass').value, activo: q('#u-activo').checked,
+        usuario: q('#u-usuario').value.trim().toLowerCase(), nombre: q('#u-nombre').value.trim(), email: q('#u-email').value.trim(), rol: q('#u-rol').value,
+        password: q('#u-pass').value.trim(), activo: q('#u-activo').checked, quitarDosPasos: !!q('#u-2fa')?.checked,
         vehiculos: [...d.querySelectorAll('[data-uv]:checked')].map((x) => x.value),
       };
       if (!r.nombre || !r.usuario) { toast('Completá nombre y usuario', 'err'); return undefined; }
-      if ((nuevo || r.password) && r.password.length < 6) { toast('La contraseña debe tener al menos 6 caracteres', 'err'); return undefined; }
+      if ((nuevo || r.password) && r.password.length < 10) { toast('La contraseña debe tener al menos 10 caracteres', 'err'); return undefined; }
       return r;
     },
   });
   const r = await modal({
-    titulo: nuevo ? 'Nuevo usuario' : 'Editar usuario',
-    cuerpo: `<label class="f">Nombre y apellido<input id="u-nombre" value="${esc(u.nombre)}"></label>
-      <label class="f">Usuario (para entrar)<input id="u-usuario" value="${esc(u.usuario)}" autocapitalize="none" ${nuevo ? '' : 'disabled'}></label>
-      <label class="f">Rol<select id="u-rol" ${u.id === yo.id ? 'disabled' : ''}>${Object.entries(ROLES).map(([k, t]) => `<option value="${k}" ${u.rol === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    titulo: nuevo ? 'Nuevo usuario' : `Editar · @${u.usuario}`,
+    cuerpo: `<label class="f">Nombre y apellido<input id="u-nombre" value="${esc(u.nombre)}" autocomplete="off"></label>
+      <label class="f">Usuario (para entrar)<input id="u-usuario" value="${esc(u.usuario)}" autocapitalize="none" autocomplete="off" spellcheck="false" ${nuevo ? '' : 'disabled'}></label>
+      <label class="f">Correo (para recuperar la contraseña)<input id="u-email" type="email" inputmode="email" autocapitalize="none" value="${esc(u.email || '')}"></label>
+      <label class="f">Rol<select id="u-rol" ${esYo ? 'disabled' : ''}>${Object.entries(ROLES).map(([k, t]) => `<option value="${k}" ${u.rol === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       <div id="u-vehs" ${u.rol === 'propietario' ? '' : 'hidden'}><p class="small muted">Vehículos que puede ver:</p>
         ${vehiculos.map((v) => `<label class="check small"><input type="checkbox" data-uv value="${v.id}" ${u.vehiculos.includes(v.id) ? 'checked' : ''}> ${esc(nombreVeh(v))} · ${esc(v.matricula || '')} (${esc(v.propietario?.nombre || '')})</label>`).join('') || '<p class="small">No hay vehículos cargados.</p>'}
       </div>
-      <label class="f">${nuevo ? 'Contraseña (mínimo 6)' : 'Nueva contraseña (dejar vacío para no cambiar)'}<input id="u-pass" type="text" autocomplete="new-password" autocapitalize="none"></label>
-      <label class="check"><input type="checkbox" id="u-activo" ${u.activo ? 'checked' : ''} ${u.id === yo.id ? 'disabled' : ''}> Usuario activo</label>`,
+      <label class="f">${nuevo ? 'Contraseña provisoria' : 'Nueva contraseña provisoria (vacío = no cambiar)'}<span class="pass-wrap"><input id="u-pass" type="text" autocomplete="new-password" autocapitalize="none" spellcheck="false" value="${nuevo ? esc(borrador?.password || generarPass()) : ''}"><button type="button" class="ver-pass" data-generar="u-pass" aria-label="Generar">${icon('copy')}</button></span></label>
+      <p class="muted small">La persona la cambia por una propia la primera vez que entra. El botón de la derecha genera una al azar.</p>
+      ${!nuevo && !esYo && u.dosPasos ? '<label class="check small"><input type="checkbox" id="u-2fa"> Reiniciar su verificación en dos pasos (perdió el celular)</label>' : ''}
+      <label class="check"><input type="checkbox" id="u-activo" ${u.activo ? 'checked' : ''} ${esYo ? 'disabled' : ''}> Usuario activo (puede entrar)</label>`,
     botones,
   });
   if (!r) return;
   try {
     if (r === 'eliminar') {
-      if (await confirmar('Eliminar usuario', `¿Eliminar el acceso de ${u.nombre}?`, 'Eliminar', 'danger')) await api.borrarUsuario(u.id);
+      if (await confirmar('Eliminar usuario', `¿Eliminar el acceso de ${u.nombre}? No se puede deshacer (si es temporal, mejor desactivalo).`, 'Eliminar', 'danger')) {
+        await api.borrarUsuario(u.id);
+        toast('Usuario eliminado');
+      }
     } else if (nuevo) {
       await api.crearUsuario(r);
-      await modal({ titulo: 'Usuario creado', cuerpo: `<p>Pasale estos datos a <b>${esc(r.nombre)}</b>:</p><p>Link: <b>${esc(location.origin)}</b><br>Usuario: <b>${esc(r.usuario.toLowerCase())}</b><br>Contraseña: <b>${esc(r.password)}</b></p><p class="small muted">Puede cambiar la contraseña desde Ajustes.</p>`, botones: [{ texto: 'Listo', valor: true }] });
+      const txt = `Control de Flota\nLink: ${location.origin}\nUsuario: ${r.usuario}\nContraseña provisoria: ${r.password}\n(La vas a cambiar al entrar.)`;
+      await modal({
+        titulo: 'Usuario creado',
+        cuerpo: `<p>Pasale estos datos a <b>${esc(r.nombre)}</b>:</p><pre class="datos-acceso">${esc(txt)}</pre>
+          <button type="button" class="btn block" data-copiar="${esc(txt)}">${icon('copy')} Copiar para mandar por WhatsApp</button>`,
+        botones: [{ texto: 'Listo', valor: true }],
+      });
     } else {
-      const cambios = { nombre: r.nombre, vehiculos: r.vehiculos };
-      if (u.id !== yo.id) { cambios.rol = r.rol; cambios.activo = r.activo; }
+      const cambios = { nombre: r.nombre, email: r.email, vehiculos: r.vehiculos };
+      if (!esYo) { cambios.rol = r.rol; cambios.activo = r.activo; cambios.quitarDosPasos = r.quitarDosPasos; }
       if (r.password) cambios.password = r.password;
       await api.editarUsuario(u.id, cambios);
-      toast('Usuario actualizado', 'ok');
+      if (esYo) { yo.nombre = r.nombre; yo.email = r.email; }
+      toast(r.password ? 'Guardado. La contraseña provisoria nueva cierra sus sesiones.' : 'Usuario actualizado', 'ok');
     }
-  } catch (err) { toast(err.message, 'err'); }
+  } catch (err) { toast(err.message, 'err'); return nuevo ? editarUsuario(null, r) : editarUsuario(u); }
 }
 
 function bindUsuarios() {
@@ -1305,45 +1709,127 @@ async function cargarEjemplo() {
 }
 
 function vNoEncontrado() {
-  return `${header('No encontrado', { back: '#/' })}<main class="page"><div class="empty">No se encontró lo que buscabas.</div></main>${nav('')}`;
+  return `${header('No encontrado', { back: '#/' })}<main class="page"><div class="empty">No se encontró lo que buscabas.</div></main>`;
 }
 
 function vSinPermiso() {
-  return `${header('Sin permiso', { back: '#/' })}<main class="page"><div class="empty">Tu usuario no tiene permiso para esta sección.</div></main>${nav('')}`;
+  return `${header('Sin permiso', { back: '#/' })}<main class="page"><div class="empty">Tu usuario no tiene permiso para esta sección.</div></main>`;
 }
 
 // ---------------------------------------------------------------- Login / primer uso
-function pantallaLogin(setup = false) {
+function tarjetaLogin(cuerpo) {
   document.body.classList.remove('con-resumen');
-  $app.innerHTML = `<main class="login">
-    <div class="login-card">
-      <img src="img/icon-192.png" alt="" class="login-logo">
-      <h1>Control de Flota</h1>
-      <p class="muted small">${setup ? 'Primer uso: creá el usuario <b>administrador</b>.' : 'Ingresá con tu usuario y contraseña.'}</p>
-      <form id="flogin" class="form">
-        ${setup ? '<label class="f">Código de configuración<input name="codigo" required autocapitalize="characters" autocomplete="off"></label><label class="f">Tu nombre<input name="nombre" required autocomplete="name"></label>' : ''}
-        <label class="f">Usuario<input name="usuario" required autocapitalize="none" autocomplete="username"></label>
-        <label class="f">Contraseña<input name="password" type="password" required autocomplete="${setup ? 'new-password' : 'current-password'}" ${setup ? 'minlength="6"' : ''}></label>
-        <button class="btn primary block big" type="submit">${setup ? 'Crear administrador' : 'Ingresar'}</button>
-        <p class="error small" id="login-err"></p>
-      </form>
-      ${setup ? '' : '<p class="muted small">¿No tenés usuario? Pedíselo al administrador.</p>'}
-    </div></main>`;
-  const form = $app.querySelector('#flogin');
+  $app.innerHTML = `<main class="login"><div class="login-card">
+    <img src="img/icon-192.png" alt="" class="login-logo"><h1>Control de Flota</h1>${cuerpo}</div></main>`;
+}
+function formLogin(sel, fn) {
+  const form = $app.querySelector(sel);
+  const errEl = form.querySelector('.error');
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const fd = Object.fromEntries(new FormData(form));
-    const btn = form.querySelector('button');
+    const btn = form.querySelector('button[type="submit"]');
     btn.disabled = true;
-    try {
-      if (setup) await api.setup(fd);
-      else await api.login(fd.usuario, fd.password);
-      await arrancar();
-    } catch (err) {
-      $app.querySelector('#login-err').textContent = err.message;
-      btn.disabled = false;
-    }
+    errEl.textContent = '';
+    try { await fn(Object.fromEntries(new FormData(form))); }
+    catch (err) { errEl.textContent = err.message; btn.disabled = false; }
   });
+  form.querySelector('input')?.focus();
+}
+
+function pantallaLogin(setup = false) {
+  if (setup) {
+    tarjetaLogin(`<p class="muted small">Primer uso: creá el usuario <b>administrador</b>.</p>
+      <form id="flogin" class="form">
+        <label class="f">Código de configuración<input name="codigo" required autocapitalize="characters" autocomplete="off"></label>
+        <label class="f">Tu nombre<input name="nombre" required autocomplete="name"></label>
+        <label class="f">Correo (para recuperar la contraseña)<input name="email" type="email" inputmode="email" autocapitalize="none" autocomplete="email"></label>
+        <label class="f">Usuario<input name="usuario" required autocapitalize="none" autocomplete="username" spellcheck="false"></label>
+        <label class="f">Contraseña<span class="pass-wrap"><input name="password" type="password" required minlength="10" autocomplete="new-password"><button type="button" class="ver-pass" data-ver-pass aria-label="Mostrar">${icon('eye')}</button></span></label>
+        ${REGLAS_PASS}
+        <button class="btn primary block big" type="submit">Crear administrador</button>
+        <p class="error small"></p>
+      </form>`);
+    return formLogin('#flogin', async (fd) => { await api.setup(fd); await arrancar(); });
+  }
+  tarjetaLogin(`<p class="muted small">Ingresá con tu usuario y contraseña.</p>
+    <form id="flogin" class="form">
+      <label class="f">Usuario o correo<input name="usuario" required autocapitalize="none" autocomplete="username" spellcheck="false"></label>
+      <label class="f">Contraseña<span class="pass-wrap"><input name="password" type="password" required autocomplete="current-password"><button type="button" class="ver-pass" data-ver-pass aria-label="Mostrar">${icon('eye')}</button></span></label>
+      <button class="btn primary block big" type="submit">Ingresar</button>
+      <p class="error small"></p>
+    </form>
+    <button class="link-btn" id="olvide">Olvidé mi contraseña</button>`);
+  $app.querySelector('#olvide').addEventListener('click', () => pantallaRecuperar($app.querySelector('[name="usuario"]').value));
+  formLogin('#flogin', async (fd) => {
+    const r = await api.login(fd.usuario, fd.password);
+    if (r?.paso === 'dos-pasos') return pantallaDosPasos(r.reto);
+    await arrancar();
+  });
+}
+
+function pantallaDosPasos(reto) {
+  tarjetaLogin(`<div class="paso-ico">${icon('lock')}</div>
+    <p class="small"><b>Verificación en dos pasos</b><br>Abrí tu app autenticadora y escribí el código de 6 números de <i>Control de Flota</i>.</p>
+    <form id="f2" class="form">
+      <input name="codigo" class="codigo-in grande" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="000000" required>
+      <button class="btn primary block big" type="submit">Verificar</button>
+      <p class="error small"></p>
+    </form>
+    <p class="muted small">¿No tenés el celular? Escribí uno de tus <b>códigos de respaldo</b> (XXXX-XXXX) en el mismo lugar.</p>
+    <button class="link-btn" id="volver">Volver</button>`);
+  $app.querySelector('#volver').addEventListener('click', () => pantallaLogin(false));
+  const inp = $app.querySelector('[name="codigo"]');
+  inp.addEventListener('input', () => { if (/^\d{6}$/.test(inp.value)) inp.form.requestSubmit(); });
+  formLogin('#f2', async (fd) => {
+    try { await api.loginDosPasos(reto, fd.codigo); }
+    catch (err) { if (err.datos?.reiniciar) { pantallaLogin(false); toast(err.message, 'err'); return; } inp.select(); throw err; }
+    await arrancar();
+  });
+}
+
+function pantallaRecuperar(usuario = '') {
+  tarjetaLogin(`<p class="small"><b>Recuperar el acceso</b><br>Te mandamos un código al correo cargado en tu usuario.</p>
+    <form id="fr" class="form">
+      <label class="f">Usuario o correo<input name="usuario" required autocapitalize="none" spellcheck="false" value="${esc(usuario)}"></label>
+      <button class="btn primary block big" type="submit">Enviar código</button>
+      <p class="error small"></p>
+    </form>
+    <p class="muted small">Si tu usuario no tiene correo cargado, pedile al administrador que te dé una contraseña provisoria.</p>
+    <button class="link-btn" id="volver">Volver</button>`);
+  $app.querySelector('#volver').addEventListener('click', () => pantallaLogin(false));
+  formLogin('#fr', async (fd) => { await api.recuperar(fd.usuario); pantallaRecuperar2(fd.usuario); });
+}
+function pantallaRecuperar2(usuario) {
+  tarjetaLogin(`<p class="small">Si <b>${esc(usuario)}</b> tiene un correo cargado, ya te llegó un código de 6 números (revisá también el correo no deseado). Vence en 15 minutos.</p>
+    <form id="fr2" class="form">
+      <label class="f">Código del correo<input name="codigo" class="codigo-in" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+      <label class="f">Nueva contraseña<span class="pass-wrap"><input name="nueva" type="password" required minlength="10" autocomplete="new-password"><button type="button" class="ver-pass" data-ver-pass aria-label="Mostrar">${icon('eye')}</button></span></label>
+      ${REGLAS_PASS}
+      <button class="btn primary block big" type="submit">Guardar contraseña</button>
+      <p class="error small"></p>
+    </form>
+    <button class="link-btn" id="volver">Volver</button>`);
+  $app.querySelector('#volver').addEventListener('click', () => pantallaLogin(false));
+  formLogin('#fr2', async (fd) => {
+    await api.recuperarConfirmar(usuario, fd.codigo, fd.nueva);
+    toast('Contraseña nueva guardada. Ya podés entrar.', 'ok');
+    pantallaLogin(false);
+  });
+}
+
+// Candados: contraseña provisoria y dos pasos obligatorio (no se puede usar la app hasta resolverlos)
+function pantallaCandado(tipo) {
+  const pass = tipo === 'pass';
+  tarjetaLogin(`<div class="paso-ico">${icon('lock')}</div>
+    <p class="small">Hola <b>${esc(yo.nombre)}</b>.<br>${pass
+      ? 'Entraste con una <b>contraseña provisoria</b>. Elegí una propia para empezar a usar la app.'
+      : 'El administrador pide que todos usen la <b>verificación en dos pasos</b>. Activala para seguir: te lleva un minuto.'}</p>
+    <button class="btn primary block big" id="resolver">${pass ? 'Elegir mi contraseña' : 'Activar verificación en dos pasos'}</button>
+    <button class="link-btn" id="salir">Salir</button>`);
+  $app.querySelector('#resolver').addEventListener('click', async () => {
+    if (await (pass ? cambiarPassModal(true) : activarDosPasos())) arrancar();
+  });
+  $app.querySelector('#salir').addEventListener('click', async () => { await api.logout().catch(() => {}); yo = null; pantallaLogin(false); });
 }
 
 // ================================================================ ROUTER
@@ -1373,20 +1859,27 @@ async function router() {
         else { html = await vRendicionForm(p[1], q); bind = () => bindRendicionForm(p[1]); }
       }
       else { html = await vRendicion(p[1]); bind = () => bindRendicion(p[1]); }
-    } else if (p[0] === 'conductores') { html = await vConductores(); bind = bindConductores; }
-    else if (p[0] === 'ajustes') { html = await vAjustes(); bind = bindAjustes; }
+    } else if (p[0] === 'informes') { html = await vInformes(q); bind = () => bindInformes(q); }
+    else if (p[0] === 'conductores') { html = await vConductores(); bind = bindConductores; }
+    else if (p[0] === 'ajustes' || p[0] === 'mas') { html = await vAjustes(); bind = bindAjustes; }
+    else if (p[0] === 'seguridad') { html = await vSeguridad(); bind = bindSeguridad; }
+    else if (p[0] === 'actividad') {
+      if (esAdmin()) { html = await vActividad(); } else html = vSinPermiso();
+    }
     else if (p[0] === 'usuarios') {
       if (esAdmin()) { html = await vUsuarios(); bind = bindUsuarios; } else html = vSinPermiso();
     }
     else html = vNoEncontrado();
   } catch (err) {
     console.error(err);
-    html = `${header('Error', { back: '#/' })}<main class="page"><div class="empty">${esc(err.message)}<br><button class="btn" onclick="location.reload()">Reintentar</button></div></main>${nav('')}`;
+    html = `${header('Error', { back: '#/' })}<main class="page"><div class="empty">${esc(err.message)}<br><button class="btn" onclick="location.reload()">Reintentar</button></div></main>`;
   }
   if (!yo) return;
-  $app.innerHTML = html;
+  $app.innerHTML = `<div class="shell">${html}</div>${nav()}`;
   document.body.classList.toggle('con-resumen', !!$app.querySelector('#resumen-fijo'));
-  window.scrollTo(0, 0);
+  // El contenido es lo único que se desplaza: la barra de arriba y el menú no se mueven.
+  const pg = $app.querySelector('.page');
+  if (pg) pg.scrollTop = 0;
   bind?.();
 }
 
@@ -1401,6 +1894,8 @@ async function arrancar() {
   if (estado.setup) return pantallaLogin(true);
   if (!estado.usuario) return pantallaLogin(false);
   yo = estado.usuario;
+  if (yo.debeCambiarPass) return pantallaCandado('pass');
+  if (estado.exigir2fa && !yo.dosPasos) return pantallaCandado('2fa');
   const guardados = await db.get('ajustes', 'general');
   ajustes = { ...AJUSTES_DEF, ...(guardados || {}) };
   if (esAdmin() && !ajustes.ejemploCargado) {
@@ -1424,6 +1919,19 @@ function init() {
     yo = null;
     toast('Tu sesión terminó. Ingresá de nuevo.', 'err');
     pantallaLogin(false);
+  });
+  window.addEventListener('candado', () => { if (yo) arrancar(); });
+  // Botones comunes dentro de cualquier pantalla o ventana
+  document.addEventListener('click', async (e) => {
+    const c = e.target.closest('[data-copiar]');
+    if (c) {
+      try { await navigator.clipboard.writeText(c.dataset.copiar); toast('Copiado', 'ok'); } catch { toast('No se pudo copiar: mantené apretado el texto', 'err'); }
+      return;
+    }
+    const v = e.target.closest('[data-ver-pass]');
+    if (v) { const i = v.parentElement.querySelector('input'); i.type = i.type === 'password' ? 'text' : 'password'; return; }
+    const g = e.target.closest('[data-generar]');
+    if (g) { const i = document.getElementById(g.dataset.generar); i.value = generarPass(); i.type = 'text'; }
   });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   arrancar();
