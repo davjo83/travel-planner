@@ -19,6 +19,13 @@ liquidación al propietario, control de kilometraje y alertas de service.
 - **Siguiente período**: arma la rendición nueva con el km final anterior, mismos conductores y fechas siguientes.
 - Trae cargada la **planilla de muestra** (Hyundai Grand i10, LQ-2026-10-142); se borra desde Ajustes.
 
+## Novedades v3 (28-11-2026)
+- **Menú fijo abajo** en todas las pantallas (Inicio · Vehículos · Rendiciones · Informes · Más). Solo se desplaza el contenido.
+- **Informes**: filtros por período, vehículo, propietario y estado; totales, resumen por vehículo, egresos por categoría y descarga en **PDF** y **Excel**.
+- **Cada rendición** se baja en **PDF** (planilla A4 horizontal) o **Excel**. En el celular abre el menú Compartir.
+- **Fotos reales de los autos**: galería por vehículo (cámara o varias a la vez) y foto principal para la planilla.
+- **Seguridad igual que OMNI**: verificación en dos pasos (app autenticadora + códigos de respaldo), bloqueo de 15 min tras 5 intentos fallidos, contraseñas de 10+ caracteres, contraseña provisoria obligatoria de cambiar, recuperación por correo, cierre de sesiones, exigir dos pasos a todos y registro de actividad.
+
 ## Usuarios y roles
 - **Administrador:** todo, incluidos usuarios, ajustes y respaldos.
 - **Operador/a:** carga vehículos, conductores y rendiciones. Una rendición *Definitiva* solo la modifica el administrador.
@@ -34,7 +41,8 @@ en el teléfono antes de subirlas. Desde **Ajustes → Descargar respaldo** el a
 ```
 cd flota
 npx wrangler d1 create control-flota        # copiar el database_id en wrangler.toml
-npm run db:migrate                          # crea las tablas
+npm run db:migrate                          # crea las tablas (base nueva)
+# base de la v1/v2: npx wrangler d1 execute control-flota --remote --file=server/migracion-002-seguridad.sql
 npx wrangler secret put SETUP_CODE          # código para crear el administrador
 npm run deploy                              # empaqueta public/ y publica
 ```
