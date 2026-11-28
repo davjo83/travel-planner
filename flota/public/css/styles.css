@@ -525,3 +525,6 @@ select.estado-mal { color: var(--rojo); font-weight: 700; }
 .filtros .f input, .filtros .f select { min-height: 42px; padding: 8px 10px; font-size: 15px; }
 .filtros .f select { padding-right: 26px; }
 .descargas .btn { white-space: nowrap; font-size: 14px; padding: 8px 10px; }
+
+.toast[popover] { margin: 0; inset: auto auto calc(88px + var(--safe-b)) 50%; border: 0; overflow: visible; }
+.error-caja { background: var(--rojo-claro); color: #8c1d1d; border: 1px solid #f2b8b8; border-radius: 10px; padding: 10px 12px; font-size: 14px; font-weight: 600; margin: 0 0 12px; }

@@ -67,6 +67,8 @@ function toast(msg, tipo = '') {
   t.className = 'toast ' + tipo;
   t.textContent = msg;
   document.body.appendChild(t);
+  // Arriba de todo, también de las ventanas abiertas (que van en la capa superior del navegador)
+  if (t.showPopover) { t.popover = 'manual'; try { t.showPopover(); } catch {} }
   requestAnimationFrame(() => t.classList.add('show'));
   setTimeout(() => {
     t.classList.remove('show');
@@ -1445,33 +1447,44 @@ function bindAjustes() {
 }
 
 // ---------------------------------------------------------------- Seguridad (igual que OMNI)
-const campoPass = (id, label, ac = 'current-password', extra = '') =>
-  `<label class="f">${label}<span class="pass-wrap"><input type="password" id="${id}" autocomplete="${ac}" autocapitalize="none" spellcheck="false" ${extra}><button type="button" class="ver-pass" data-ver-pass aria-label="Mostrar">${icon('eye')}</button></span></label>`;
-const REGLAS_PASS = '<p class="muted small">Mínimo 10 caracteres. Que no sea fácil de adivinar (nada de 12345678, «password» ni tu usuario).</p>';
+const campoPass = (id, label, ac = 'current-password', extra = '', valor = '') =>
+  `<label class="f">${label}<span class="pass-wrap"><input type="password" id="${id}" autocomplete="${ac}" autocapitalize="none" spellcheck="false" value="${esc(valor)}" ${extra}><button type="button" class="ver-pass" data-ver-pass aria-label="Mostrar">${icon('eye')}</button></span></label>`;
+const REGLAS_PASS = '<p class="muted small">Mínimo 10 caracteres. No puede tener secuencias ni palabras fáciles (12345678, password, contraseña, paraguay, qwerty, admin123) ni tu nombre de usuario. Ejemplo válido: <b>Camion-Rojo-47</b>.</p>';
 export function generarPass() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ', a = 'abcdefghijkmnopqrstuvwxyz', n = '23456789';
   const r = (s) => s[crypto.getRandomValues(new Uint32Array(1))[0] % s.length];
   return `${r(A)}${r(a)}${r(a)}${r(a)}${r(a)}-${r(n)}${r(n)}${r(n)}${r(n)}-${r(A)}${r(a)}${r(a)}`;
 }
 
-async function cambiarPassModal(forzado = false) {
+async function cambiarPassModal(forzado = false, previo = null) {
+  // El error se muestra DENTRO de la ventana y lo escrito se conserva (antes el aviso quedaba detrás).
   const r = await modal({
     titulo: forzado ? 'Elegí tu contraseña' : 'Cambiar contraseña',
-    cuerpo: `${forzado ? '<p class="small">Entraste con una contraseña provisoria. Elegí una propia para seguir.</p>' : ''}
-      ${campoPass('p-a', forzado ? 'Contraseña provisoria' : 'Contraseña actual')}
-      ${campoPass('p-n', 'Nueva contraseña', 'new-password')}
-      ${campoPass('p-n2', 'Repetí la nueva', 'new-password')}${REGLAS_PASS}`,
+    cuerpo: `${previo?.error ? `<p class="error-caja">${esc(previo.error)}</p>` : ''}
+      ${forzado ? '<p class="small">Entraste con una contraseña provisoria. Elegí una propia para seguir.</p>' : ''}
+      ${campoPass('p-a', forzado ? 'Contraseña provisoria (la que te pasaron)' : 'Contraseña actual', 'current-password', '', previo?.a || '')}
+      ${campoPass('p-n', 'Nueva contraseña', 'new-password', '', previo?.n || '')}
+      ${campoPass('p-n2', 'Repetí la nueva', 'new-password', '', previo?.n || '')}
+      <p class="error-caja" id="p-err" hidden></p>${REGLAS_PASS}`,
     botones: [{ texto: 'Cancelar', valor: null }, {
       texto: 'Guardar', valor: (d) => {
         const a = d.querySelector('#p-a').value, n = d.querySelector('#p-n').value, n2 = d.querySelector('#p-n2').value;
-        if (n !== n2) { toast('Las dos contraseñas nuevas no coinciden', 'err'); return undefined; }
+        const mal = (m) => { const e = d.querySelector('#p-err'); e.textContent = m; e.hidden = false; e.scrollIntoView({ block: 'nearest' }); return undefined; };
+        if (!a) return mal(forzado ? 'Escribí la contraseña provisoria que te pasaron.' : 'Escribí tu contraseña actual.');
+        if (n.length < 10) return mal(`La nueva tiene ${n.length} caracteres: tiene que tener al menos 10.`);
+        if (n !== n2) return mal('Las dos contraseñas nuevas no coinciden.');
+        if (n === a) return mal('La nueva tiene que ser distinta de la provisoria.');
         return { a, n };
       },
     }],
   });
   if (!r) return false;
   try { await api.cambiarPassword(r.a, r.n); toast('Contraseña actualizada. Se cerraron tus otras sesiones.', 'ok'); return true; }
-  catch (err) { toast(err.message, 'err'); return cambiarPassModal(forzado); }
+  catch (err) {
+    const actualMal = /actual/.test(err.message);
+    const msj = actualMal && forzado ? 'La contraseña provisoria no es correcta. Escribila tal cual te la pasaron (respetando mayúsculas y guiones).' : err.message;
+    return cambiarPassModal(forzado, { error: msj, a: actualMal ? '' : r.a, n: actualMal ? r.n : '' });
+  }
 }
 
 async function qrSVG(texto) {

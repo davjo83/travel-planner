@@ -63,7 +63,8 @@ function passDebil(p, usuario) {
   if (p.length < PASS_MIN) return `La contraseña debe tener al menos ${PASS_MIN} caracteres.`;
   const bajo = p.toLowerCase();
   if (/^(.)\1+$/.test(p)) return 'La contraseña no puede ser un mismo carácter repetido.';
-  if (OBVIAS.some((o) => bajo.includes(o))) return 'Esa contraseña es demasiado común. Elegí una menos previsible.';
+  const obvia = OBVIAS.find((o) => bajo.includes(o));
+  if (obvia) return `No puede contener «${obvia}»: es muy fácil de adivinar. Probá con algo como Camion-Rojo-47.`;
   if (usuario && usuario.length >= 4 && bajo.includes(String(usuario).toLowerCase())) return 'La contraseña no puede contener tu nombre de usuario.';
   return null;
 }

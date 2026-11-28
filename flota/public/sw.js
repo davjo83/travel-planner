@@ -1,5 +1,5 @@
 // Service worker: permite usar la app sin internet una vez instalada.
-const CACHE = 'control-flota-v5';
+const CACHE = 'control-flota-v6';
 const ARCHIVOS = [
   './',
   './index.html',
